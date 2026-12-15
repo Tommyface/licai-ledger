@@ -1,48 +1,23 @@
 /* v103 全量备份/恢复测试：node --test tests/backup.test.mjs
    两层断言：
    1. 加密内核真跑 —— bkEncrypt/bkDecrypt 是纯函数（只依赖 crypto/btoa/atob），
-      从 app.js 源码提取后用 new Function 实例化，在 node --test 里做真往返：
-      正确口令还原、错误口令拒绝、篡改密文拒绝、容器结构校验。
+      B9-T2 起直接从 js/domain/backup-crypto.js import 模块导出，在 node --test 里
+      做真往返：正确口令还原、错误口令拒绝、篡改密文拒绝、容器结构校验。
+      断言一个字没改，只换「被测函数从哪来」（不再 new Function 切 app.js 源码）。
    2. 接线结构断言 —— 导出收集哪几层、桥降级口径、owner 分叉、恢复写回序列，
-      与 handlers.test.mjs 同一招（读源码），这一层是纯接线，跑不起 DOM。 */
+      与 handlers.test.mjs 同一招（读 app.js 源码），这一层是纯接线，跑不起 DOM。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { read } from "./support/web-source.mjs";
+import { b64u, ub64, bkDerive, bkEncrypt, bkDecrypt, BK_MAGIC, BK_ITER } from "../js/domain/backup-crypto.js";
 
-/* B9：统一走数据源适配层；加密内核本步仍从 app.js 取源码（模块落地后改 import，T2）。 */
 const app = read("app.js");
 const html = read("index.html");
 
-/* 从 app.js 源码里切出一个顶层函数（async function 也按 "function 名(" 匹配），
-   用 new Function 实例化成真函数。只能提取不依赖 window/document 的纯函数。 */
-/* 从 app.js 源码里切出一组顶层函数 + 相关常量，拼进同一个 new Function 作用域
-   （bkEncrypt 内部引用 bkDerive/BK_ITER，单独提取会 ReferenceError）。
-   只能提取不依赖 window/document 的纯函数。 */
-function grabFns(names) {
-  const parts = [];
-  for (const n of names) {
-    let i = app.indexOf(`function ${n}(`);
-    assert.ok(i > 0, `app.js 里找不到 function ${n}`);
-    /* 补回 async 前缀（indexOf 命中的是 "async function 名(" 里的 function 部分） */
-    if (app.slice(Math.max(0, i - 6), i) === "async ") i -= 6;
-    let j = app.indexOf("\nfunction ", i + 5);
-    const j2 = app.indexOf("\nasync function ", i + 5);
-    if (j2 > 0 && (j < 0 || j2 < j)) j = j2;
-    parts.push(app.slice(i, j > 0 ? j : undefined));
-  }
-  for (const c of ["BK_MAGIC", "BK_VER", "BK_ITER"]) {
-    const m = app.match(new RegExp(`const ${c} = [^;]+;`));
-    assert.ok(m, `app.js 里找不到 const ${c}`);
-    parts.push(m[0]);
-  }
-  parts.push(`return {${names.join(",")}};`);
-  return new Function(parts.join("\n"))();
-}
-
 /* ---------- 1. 加密内核真跑 ---------- */
-const BK = grabFns(["b64u", "ub64", "bkDerive", "bkEncrypt", "bkDecrypt"]);
-const MAGIC = app.match(/const BK_MAGIC = "([^"]+)"/)?.[1];
-const ITER = Number(app.match(/const BK_ITER = (\d+)/)?.[1]);
+const BK = { b64u, ub64, bkDerive, bkEncrypt, bkDecrypt };
+const MAGIC = BK_MAGIC;
+const ITER = BK_ITER;
 
 test("加密→解密往返：正确口令完整还原载荷", async () => {
   const payload = {

@@ -21,6 +21,8 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   "./js/domain/board.js",
   "./js/domain/monthly.js",
   "./js/domain/llm.js",
+  /* B9-T2：备份加密核心（纯函数）从 app.js 拆出，离线闭包要收 */
+  "./js/domain/backup-crypto.js",
   /* B9-T1：弹层机制（openSheet / closeSheet / popstate）从 app.js 拆出，离线闭包要收 */
   "./js/ui/sheet.js"];
 
