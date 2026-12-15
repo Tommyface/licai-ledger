@@ -20,7 +20,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   "./js/domain/syncstatus.js", "./js/domain/update.js",
   "./js/domain/board.js",
   "./js/domain/monthly.js",
-  "./js/domain/llm.js"];
+  "./js/domain/llm.js",
+  /* B9-T1：弹层机制（openSheet / closeSheet / popstate）从 app.js 拆出，离线闭包要收 */
+  "./js/ui/sheet.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：
