@@ -1213,9 +1213,7 @@ test("放宽只用于显示与文案，不许用于真调用：登录 / 抓取 /
                "llmStatusLine", "llmSetKey", "openLlm", "llmSend",
                /* v104：openLlm 的渲染体拆到 renderLlmSheet，inShellHost 仍在
                   llmDegrade 那句文案里，位置没变 —— 只是登记新函数宿主。 */
-               "renderLlmSheet",
-               /* v108：AI 研判的入口同样以 llmDegrade 说那句话，位置与 llmSend 一模一样。 */
-               "briefRun"];
+               "renderLlmSheet"];
   const hits = [...APP_SRC.matchAll(/inShellHost\(\)/g)];
   assert.ok(hits.length >= 8, `只读到 ${hits.length} 处 inShellHost()，锚点变了要同步改这条`);
   for (const m of hits) {
@@ -1271,9 +1269,11 @@ test("npm test 与 CI 测试入口是单一来源：通配 tests/*.test.mjs", ()
   assert.match(pkg.scripts.test, /tests\/\*\.test\.mjs/, "npm test 必须用 tests/*.test.mjs 通配");
   assert.ok(!/node --test tests\/[A-Za-z]/.test(pkg.scripts.test), "npm test 不许再列硬编码文件名");
   assert.match(ci, /run: npm test/, "CI 测试步必须直接调 npm test（单一来源）");
-  /* 磁盘上确实有一批 *.test.mjs，且都被通配覆盖（同步 fs 扫描，纯本地零成本）。 */
+  /* 磁盘上确实有一批 *.test.mjs，且都被通配覆盖（同步 fs 扫描，纯本地零成本）。
+     B4 按功能删减移除了 5 个 F14 专属测试文件（brief/report/trend×2/pubcal），下限随之下调；
+     这里只守「不是空目录 / 通配没失效」，不是钉死历史文件数。 */
   const files = readdirSync(new URL("./", import.meta.url)).filter(x => x.endsWith(".test.mjs"));
-  assert.ok(files.length >= 40, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
+  assert.ok(files.length >= 30, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
 });
 
 /* ---- 模型接入（T3）的页面侧接线 ----
@@ -1678,17 +1678,11 @@ test("v124 横幅只认 llmParse 的 grounding；检索关着不显示，判据�
   assert.match(fn, /xfBannerHtml\(/, "横幅没有走 websearch.js 的统一渲染：同一形状两处各写一遍");
   assert.match(fn, /XF_UNGROUNDED/, "未联网那句定语不在了：假成功必须写明不可作事实依据");
   /* llmSetSearch 整份覆盖时必须带上请求时长，否则改检索开关会把 readMs/budgetMs 清回默认 */
-  const setSearch = src.slice(src.indexOf("function llmSetSearch"), src.indexOf("function briefSearchOff"));
+  const setStart = src.indexOf("function llmSetSearch");
+  const setSearch = src.slice(setStart, src.indexOf("\nfunction ", setStart + 5));
   assert.match(setSearch, /out\.readMs = Number\(c\.readMs\)/,
     "llmSetSearch 不带 readMs：调过 180 秒之后点一下「关掉检索」，超时又变回默认 —— 像设置自己会变");
   assert.match(setSearch, /out\.budgetMs = Number\(c\.budgetMs\)/, "budgetMs 同理");
-  /* 研判落地：briefDone 的两条成功路径都要把 grounding 写进缓存，openBrief 恢复要读回 */
-  const bd = src.slice(src.indexOf("function briefDone"), src.indexOf("function reportPlainText"));
-  const putCount = (bd.match(/grounding: BRIEF\.grounding/g) || []).length;
-  assert.ok(putCount >= 2, "briefDone 两条成功路径（研报体 / brief-2 JSON）都要带 grounding 进缓存，现在只有 " + putCount + " 处");
-  assert.match(bd, /BRIEF\.grounding = \(res && res\.ok\)/, "grounding 没在两条分支之前统一落地：缓存与界面会拿到不同口径");
-  const ob = src.slice(src.indexOf("function openBrief"), src.indexOf("function openBriefPortfolio"));
-  assert.match(ob, /BRIEF\.grounding = e\.grounding \|\| null/, "缓存恢复没读回 grounding：重开弹层横幅就丢了");
 });
 
 test("v67 屏上仍然写着真实端点没实测（铁律 #10 —— 拿到真凭据前这句不许撤）", () => {
@@ -1705,13 +1699,11 @@ test("v69 __llmDone 只经由 llmMetaOf 读元信息，那句兜底话不许当�
   assert.ok(i > 0, "__llmDone 的签名变了：两侧回调的契约门禁（verify-web 第 2f 项）要跟着改");
   const body = src.slice(i + sig.length, src.indexOf("\n};", i));
   const uses = (body.match(/metaJson/g) || []).length;
-  /* v108：__llmDone 成了分发器（研判 / 追问各一条支路），研判那一支把原文**原样转交**
-     给 briefDone —— 那里同样只经由 llmMetaOf 读。所以这里允许 2 处，但除「转交」与
-     「交给 llmMetaOf」之外不许出现第三种用法；「读法只许一处」这条不变量一个字没松。 */
-  assert.ok(uses <= 2, "handler 里又出现一次 metaJson（共 " + uses + " 次）：元信息的读法只许 llmMetaOf 一处，"
+  /* 元信息的读法只许 llmMetaOf 一处；handler 里不许出现第二种读法。 */
+  assert.ok(uses <= 1, "handler 里又出现一次 metaJson（共 " + uses + " 次）：元信息的读法只许 llmMetaOf 一处，"
     + "1.0.220 那次「名字对得上、类型对不上」就是两处各读各的读法");
   assert.match(body, /llmMetaOf\(metaJson\)/, "handler 没把元信息交给 llmMetaOf");
-  const rest = body.replace(/llmMetaOf\(metaJson\)/g, "").replace(/briefDone\(metaJson\)/g, "");
+  const rest = body.replace(/llmMetaOf\(metaJson\)/g, "");
   assert.ok(!/metaJson/.test(rest),
     "handler 里出现了第三种读法：" + (rest.match(/.{0,60}metaJson.{0,60}/) || [""])[0]);
   assert.match(body, /llmMetaErr\(meta, rd\.why, body\.length\)/, "失败那一行的话不是由 llmMetaErr 说的");
@@ -1848,119 +1840,7 @@ test("fetchStatus：产品代码与登记编码各归各的判据", () => {
   assert.match(a.txt, /双线/, "官网 + 中国理财网两条线都能跑时必须说双线");
 });
 
-/* ---------- v109：研判的响应必须先从壳里取正文 ---------- */
-
-test("briefDone 必须先拆壳再解析：llmParse 在场，extractJson 吃的是拆过的正文", () => {
-  /* v108 首版把整个 HTTP 响应体直接喂给 extractJson。壳回的是
-     {choices:[{message:{content:"..."}}],usage:{...}}，找到的第一个 JSON 对象
-     就是外壳自己，verdict 永远不存在 —— 真机上的表现是「点了生成研判什么都不出」，
-     而同一时刻追问是正常的，因为追问那条路一直先 JSON.parse 再 llmParse。
-     这条断言钉住顺序，不是钉住实现细节：正文只在 content / output[] 里。 */
-  const i = APP_SRC.indexOf("function briefDone(");
-  assert.ok(i > 0, "找不到 briefDone");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /llmParse\(env\)/, "briefDone 没有先拆壳（正文藏在 choices[0].message.content 或 output[]）");
-  assert.match(body, /extractJson\(text\)/, "extractJson 必须吃拆过壳的正文，不是整个响应体");
-  assert.ok(!/extractJson\(\s*raw\s*\)/.test(body), "又拿原始响应体去 extractJson 了");
-});
-
-test("深度思考模型只回 reasoning_content 时有兜底，且标明那是思考不是结论", () => {
-  const i = APP_SRC.indexOf("function briefDone(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /briefReasoningText\(env\)/, "没有读 reasoning_content 的兜底：星火 X2.6 这类模型正文可能还没落到 content");
-  assert.match(body, /只回了思考过程/, "把思考过程当结论卖出去了：必须明写这一句");
-});
-
-test("研判装配失败不许静默：briefRun 里 briefPack 有 try/catch", () => {
-  /* v108 首版这里裸调 briefPack()：数据里只要有一条读不出来就抛异常，
-     点按钮的结果是「什么都不发生」—— 一发请求都没出去，屏上也没有一句话。
-     这类静默中断比报错难查得多，所以必须在场。 */
-  const i = APP_SRC.indexOf("function briefRun(");
-  assert.ok(i > 0, "找不到 briefRun");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /try\s*\{\s*pack\s*=\s*briefPack\(\)\s*;?\s*\}/, "briefPack 没有兜底，异常时会静默中断");
-  assert.match(body, /装配数据失败/, "兜底了但没把原因说到屏上");
-});
-
-/* ---------- v112：研报体，事实优先 ---------- */
-
-test("研报：卡片区必须先算事实层，再判有没有结论", () => {
-  /* 这一条是 v112 的结构性保证：模型挂了、超时了、没点按钮，两张表都得在。
-     v109 的「等 90 秒什么都没有」不是模型慢，是页面把「有没有结论」
-     当成了「要不要画东西」。顺序一反，这个 bug 就会原样回来。 */
-  const i = APP_SRC.indexOf("function briefCardArea(");
-  assert.ok(i > 0, "找不到 briefCardArea");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  const kFacts = body.indexOf("briefPack().facts");
-  const kRes = body.indexOf("BRIEF.res");
-  assert.ok(kFacts > 0, "卡片区没算事实层");
-  assert.ok(kRes > 0, "卡片区没有结论分支");
-  assert.ok(kFacts < kRes, "先判结论后算事实 —— 没结论时就会什么都不画");
-  assert.match(body, /reportCardHtml/, "没走研报卡");
-});
-
-test("研报：落定先按 report-1 解析，旧 JSON 兜底，最后才降级原文", () => {
-  const i = APP_SRC.indexOf("function briefDone(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  const kParse = body.indexOf("parseReport(text)");
-  const kJson = body.indexOf("extractJson(text)");
-  const kRaw = body.indexOf("BRIEF.raw = text");
-  assert.ok(kParse > 0, "没有 report-1 解析");
-  assert.ok(kJson > kParse, "旧 JSON 兜底应排在 report-1 之后");
-  assert.ok(kRaw > kJson, "原文降级应排在最后");
-});
-
-test("研报：缓存版本号跟着解析口径换代", () => {
-  assert.match(APP_SRC, /const BRIEF_CACHE_VER = 3;/, "解析口径变了却没升缓存版本：旧条目会挡在新代码前面");
-});
-
-test("研报：弹层不能再出现「已砍块」—— 研报不分块，砍了就说不清少了什么", () => {
-  const i = APP_SRC.indexOf("function renderBriefSheet(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.ok(body.indexOf("已砍块") < 0);
-  assert.match(body, /研报数据块/);
-});
-
-test("研报：数字审计要跑在模型正文上，不是跑在表头上", () => {
-  const i = APP_SRC.indexOf("function briefAuditValues(");
-  assert.ok(i > 0, "没有事实集收集函数");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /tail/, "净值轨迹的数没进事实集");
-  assert.match(body, /shock/, "冲击的数没进事实集");
-  assert.match(body, /market/, "债市的数没进事实集");
-});
-
-/* ---------- v110：研判要在原生 90 秒读超时之内落定 ---------- */
-
-test("研判超时不许只显示原生那句 timeout：必须指到「关掉联网检索」", () => {
-  /* v109 真机报障的原文就是 timeout —— 屏上照登等于什么都没说，用户只能再点一次然后同样超时。
-     研判只用本机数据；端点默认带着联网检索工具，模型为凑 sources 去搜，90 秒就是这么花掉的。 */
-  const i = APP_SRC.indexOf("function briefErrText(");
-  assert.ok(i > 0, "找不到 briefErrText");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /要求端点做联网检索/, "超时文案没把「关掉联网检索」说出来");
-  assert.match(body, /timeout/, "没有识别原生那个词");
-});
-
-test("研判落定要记耗时：发出时打点，卡片把用时画出来", () => {
-  const i = APP_SRC.indexOf("function briefRun(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /BRIEF\.t0 = Date\.now\(\)/, "发出时没打点，算不出用时");
-  assert.match(APP_SRC, /ms: BRIEF\.ms/, "卡片没拿到耗时");
-});
-
-test("研判缓存换代：解析口径变了，旧条目必须判不认", () => {
-  /* v108 首版把整个响应壳当正文存进 licai.briefCache。若不按版本作废，
-     v109 打开研判层会先命中这些坏条目；指纹又没变，于是连请求都不再发——
-     修好的代码永远跑不到。 */
-  assert.match(APP_SRC, /const BRIEF_CACHE_VER = \d+;/, "没有缓存版本常量");
-  assert.match(APP_SRC, /ver:\s*BRIEF_CACHE_VER/, "写入时没盖版本戳");
-  const i = APP_SRC.indexOf("function briefCacheGet(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /Number\(e\.ver\)\s*!==\s*BRIEF_CACHE_VER/, "读取时不校验版本：旧坏条目还会被认");
-});
-
-/* ---------- v113：检索开关要能在研判这一屏关掉 ---------- */
+/* ---------- v113：检索开关整份覆盖的语义 ---------- */
 
 test("v113：改检索开关必须整份带上端点与模型（setConfig 是整份覆盖）", () => {
   /* 原生 LlmBridge.setConfig 认四个键，缺哪个就把哪个清成默认值。
@@ -1975,70 +1855,7 @@ test("v113：改检索开关必须整份带上端点与模型（setConfig 是整
   assert.match(body, /apiStyle/, "新壳的协议选择会被一起清掉");
 });
 
-test("v113：研判卡要能一键关检索，超时卡要能关掉再发", () => {
-  const i = APP_SRC.indexOf("function renderBriefSheet(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /briefSearchOff\(\)/, "研判页没有「先关掉检索」入口");
-  const j = APP_SRC.indexOf("function briefCardArea(");
-  const area = APP_SRC.slice(j, APP_SRC.indexOf("\nfunction ", j + 10));
-  assert.match(area, /briefSearchOffRetry\(\)/, "超时卡没有一键自救的按钮");
-  /* 只有超时才给这个按钮：别的错误（401 / 400 / 没配端点）关检索没用，给了就是误导。 */
-  assert.match(area, /timeout\|timed\\s\*out\|超时/, "没有先判「是不是超时」");
-});
 
-test("v113：关检索再发，必须先挡住「正在生成」这一态", () => {
-  /* 生成中再点一次就是第二发计费；这一条与 briefRun 的闸门同一口径。 */
-  const i = APP_SRC.indexOf("function briefSearchOffRetry(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /BRIEF\.phase === "running"/, "没有挡住生成中重发");
-  assert.match(body, /briefRun\(true\)/, "没有真的重发");
-});
-
-test("v113：设置页不能再单说「关掉就没出处」—— 要讲清研判用不上它", () => {
-  /* 旧文案「出处就从检索里来；关掉它多半一条来源都拿不到」会把人吓住：
-     他以为关了就废了，于是宁可每次超时。事实是研判根本不需要检索。 */
-  assert.ok(APP_SRC.indexOf("关掉它多半一条来源都拿不到") < 0, "旧文案还在，会劝退用户");
-  assert.match(APP_SRC, /「AI 研判」用不上/, "设置页没说明研判不需要检索");
-});
-
-/* ---------- v114（P1）：情景 / 日历 / 横向表 ---------- */
-
-test("v114：日历一次算好，请求与观察项共用同一份", () => {
-  const i = APP_SRC.indexOf("function briefFacts(");
-  assert.ok(i > 0);
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /pubCalNext\(/, "没有算公开日历");
-  assert.match(body, /cal,/, "日历没进事实层");
-  /* 请求与观察项必须是同一份 cal：分开算两次，两处就可能对不上（跨午夜、跨时区）。 */
-  const k1 = body.indexOf("watch: reportWatch(");
-  assert.ok(k1 > 0);
-  assert.match(body.slice(k1, k1 + 120), /cal/, "观察项没拿到日历");
-});
-
-test("v114：三档情景只在单只产品上算，组合层不硬凑", () => {
-  const i = APP_SRC.indexOf("function briefFacts(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  const kProd = body.indexOf("kind: \"product\"");
-  const kSc = body.indexOf("reportScenarios(");
-  assert.ok(kSc > kProd, "情景应挂在单只产品那一支");
-  const kPort = body.indexOf("reportPortfolioRows(");
-  assert.ok(kPort > kSc, "组合层不该有情景表（没有单条净值序列）");
-});
-
-test("v114：情景的数必须进数字白名单，否则模型一引用就被判编造", () => {
-  const i = APP_SRC.indexOf("function briefAuditValues(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /f\.scenarios/, "情景没进事实集");
-  assert.match(body, /r\.cumBp/, "累计 bp 没进事实集");
-  assert.match(body, /r\.nav/, "情景净值没进事实集");
-});
-
-test("v114：占比在本机回填，隐藏金额时留空而不是 0%", () => {
-  const i = APP_SRC.indexOf("function briefItems(");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /held\.length > 1 && total > 0 && r\.value > 0 \? r\.value \/ total : null/,
-    "占比要么是真实比例，要么是 null，不许变成 0；只有一只持有时也不该给 100%");
-});
 
 /* ---------- v115：切页面不打断生成的请求 ---------- */
 
@@ -2047,46 +1864,34 @@ test("v115：弹层重绘不许再用 closeSheet —— 那是退一格历史，
      浏览器里同文档退栈看不出问题，WebView 上 goBack 落到初始条目会重新加载文档，
      JS 上下文重建 —— 正在跑的那一发回来时没人接得住，用户看到的就是「切页面就打断」。
      openSheet 本身已经做了「换内容 + 显示 + 该压哨兵时压一条」，够用。 */
-  for (const fn of ["renderBriefSheet", "renderLlmSheet", "renderMarketSheet"]) {
+  for (const fn of ["renderLlmSheet", "renderMarketSheet"]) {
     /* 只认「独立成行的调用」：注释里解释这件事时当然会写到这个名字 */
     assert.ok(!/^\s*closeSheet\(\);\s*$/m.test(fnBody(fn)), fn + " 里又在重绘时退栈了");
   }
 });
 
-test("v115：只有两颗取消按钮能打断请求，别处一律不许调 cancel", () => {
+test("v115：取消按钮之外不许调 cancel", () => {
   /* cancel 是「不再等」，不是「撤回」，可能已经计费 —— 这种决定只能由人做。
      切页面、关弹层、换宿主、重绘，任何一条自动路径都不许碰它。 */
   const hits = [];
   const re = /\.cancel\s*\(/g;
   let m;
   while ((m = re.exec(APP_SRC))) hits.push(m.index);
-  assert.equal(hits.length, 2, "cancel 调用点应恰好 2 处（研判 / 追问各一），实际 " + hits.length);
-  const inFn = (idx, name) => {
-    const i = APP_SRC.indexOf("function " + name + "(");
-    const j = APP_SRC.indexOf("\nfunction ", i + 10);
-    return idx > i && idx < (j < 0 ? APP_SRC.length : j);
-  };
-  for (const h of hits) {
-    assert.ok(inFn(h, "briefCancel") || inFn(h, "llmCancel"),
-      "有 cancel 调用落在了取消按钮之外的位置");
-  }
+  assert.equal(hits.length, 1, "cancel 调用点应恰好 1 处（追问），实际 " + hits.length);
+  const i = APP_SRC.indexOf("function llmCancel(");
+  const j = APP_SRC.indexOf("\nfunction ", i + 10);
+  for (const h of hits) assert.ok(h > i && h < (j < 0 ? APP_SRC.length : j),
+    "有 cancel 调用落在了取消按钮之外的位置");
 });
 
 test("v115：发请求前先记账 —— 反过来的话，文档在 ask 返回前被回收就认不回了", () => {
-  const b = fnBody("briefRun");
-  const w = b.indexOf('inflightWrite("brief"');
-  const a = b.indexOf("b.ask(");
-  assert.ok(w > 0, "briefRun 没有记「在路上」");
-  assert.ok(a > 0, "briefRun 没找到 b.ask");
-  assert.ok(w < a, "记账必须早于 b.ask");
   const l = fnBody("llmSend");
-  assert.ok(l.indexOf('inflightWrite("llm"') < l.indexOf("b.ask("), "追问也必须是先记账再发");
+  assert.ok(l.indexOf('inflightWrite("llm"') > 0, "llmSend 没有记「在路上」");
+  assert.ok(l.indexOf('inflightWrite("llm"') < l.indexOf("b.ask("), "记账必须早于 b.ask");
 });
 
 test("v115：落定 / 取消 / 超时都要把「在路上」这条记录清掉", () => {
   /* 不清的话，下次启动会认领一条早就不存在的请求，用户白等 90 秒。 */
-  assert.match(fnBody("briefDone"), /inflightClear\("brief"\)/);
-  assert.match(fnBody("briefCancel"), /inflightClear\("brief"\)/);
   assert.match(fnBody("llmCancel"), /inflightClear\("llm"\)/);
   assert.match(fnBody("llmTimeout"), /inflightClear\("llm"\)/);
   const kDone = APP_SRC.indexOf("window.__llmDone = function");
@@ -2095,85 +1900,17 @@ test("v115：落定 / 取消 / 超时都要把「在路上」这条记录清掉"
 });
 
 test("v115：页面起来时要接回还在路上的那一发", () => {
-  assert.match(APP_SRC, /function briefInflightAdopt\(/);
   assert.match(APP_SRC, /function llmInflightAdopt\(/);
   const i = APP_SRC.indexOf("(function init()");
   const head = APP_SRC.slice(i, i + 800);
-  assert.match(head, /briefInflightAdopt\(\)/, "init 没有接回研判");
   assert.match(head, /llmInflightAdopt\(\)/, "init 没有接回追问");
 });
 
 test("v115：弹层关了就不许再画 —— 画一次就是替用户把窗口弹回来", () => {
-  assert.match(fnBody("briefRepaint"), /sheetOpen\(\)/, "briefRepaint 没守门");
   assert.match(fnBody("llmRepaint"), /sheetOpen\(\)/, "llmRepaint 没守门");
 });
 
-test("v115：生成中打开研判要能看见进度，不能只弹一句 toast", () => {
-  const b = fnBody("openBrief");
-  const i = b.indexOf('BRIEF.phase === "running"');
-  assert.ok(i > 0, "没有生成中分支");
-  const seg = b.slice(i, i + 420);
-  assert.match(seg, /renderBriefSheet\(\)/, "生成中打开没有画界面（用户点了会以为没反应）");
-  assert.match(seg, /briefSameTarget\(/, "没有区分「同一个目标」和「换目标」");
-});
 
-/* ---------- v117：缺口清单必须跟盘中数据同源 ---------- */
-
-const gapsOf = (live) => new Function(`${fnBody("briefGaps")}; return briefGaps;`)()(live);
-
-test("v117 缺口：拿到期货就不许再说「无法区分现券还是期货领先」", () => {
-  /* 这条不是措辞洁癖：缺口清单和事实层同在一份 payload 里。一边写「T 主力 110.210」，
-     一边写「没有今日国债期货」，模型只能二选一信，而它通常信缺口清单 ——
-     因为缺口清单的语气更像「这是已知事实」。实际正文就写成过「本机没有今日国债期货」。 */
-  const g = gapsOf({ items: [{ key: "CN10Y" }, { key: "T" }, { key: "TL" }, { key: "GC007" }] });
-  assert.ok(!g.some(x => /国债期货/.test(x)), "盘中有 T/TL，缺口里还写着没有期货");
-  assert.ok(g.some(x => /信用二永/.test(x)), "信用二永确实拿不到，不该被顺手删掉");
-});
-
-test("v117 缺口：有 GC007 时不能写成「资金面一项都没有」", () => {
-  const g = gapsOf({ items: [{ key: "GC007" }] });
-  const money = g.find(x => /资金面/.test(x));
-  assert.ok(money, "资金面那条不见了");
-  assert.match(money, /只有交易所回购 GC007/);
-  assert.match(money, /不能互替/, "没说清 GC007 ≠ DR007，模型会把两个当同一个用");
-  assert.ok(!/^资金面：没有 DR001/.test(money),
-    "有 GC007 还写「没有 DR001 / DR007」，读起来就是资金面全空");
-});
-
-test("v117 缺口：一条盘中数据都没有时，退回原样三条", () => {
-  for (const live of [null, { items: [] }]) {
-    const g = gapsOf(live);
-    assert.equal(g.length, 3, "缺项数变了");
-    assert.ok(g.some(x => /无法区分现券领先还是期货领先/.test(x)), "没数据时必须照实说没有期货");
-    assert.ok(g.some(x => /^资金面：没有 DR001 \/ DR007/.test(x)));
-  }
-});
-
-/* ---- v125 · 数据块四源合流（晴雨摘要 / 资金面 / 信息面 / 检索线索） ---- */
-test("v125 研判数据块接线：三路 facts 进 reportFactsText，指纹带三路时点", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  /* briefPack 装配请求体必须带上三路 —— 漏一路就是「研判看不见信息面」的原样复发 */
-  const pack = src.slice(src.indexOf("function briefPack()"), src.indexOf("function briefFpNow()"));
-  assert.match(pack, /news: facts\.news/, "briefPack 没带信息面：模型拿不到直抓线索");
-  assert.match(pack, /funding: facts\.funding/, "briefPack 没带资金面：模型拿不到 FDR 定盘");
-  assert.match(pack, /search: facts\.search/, "briefPack 没带检索包：手动检索白点了");
-  const fp = src.slice(src.indexOf("const fp = briefFingerprint"), src.indexOf("return { built, fp, facts }"));
-  assert.match(fp, /newsAsOf:/, "指纹没带信息面 asOf：线索更新后会拿旧信息面写新研判");
-  assert.match(fp, /fundingAsOf:/, "指纹没带资金面 asOf");
-  assert.match(fp, /ayAt:/, "指纹没带检索包时点");
-  /* briefFacts 两个分支（product / portfolio）都要挂三路 */
-  const bf = src.slice(src.indexOf("function briefFacts()"), src.indexOf("function briefPack()"));
-  const hits = (bf.match(/news: newsFactsForBrief\(\), funding: fundingFactsForBrief\(\), search: searchFactsForBrief\(\)/g) || []).length;
-  assert.equal(hits, 2, "briefFacts 的 product / portfolio 两个分支都要带三路，现在 " + hits + " 处");
-});
-
-test("v125 数字审计扩容：资金面定盘值与线索标题数字进白名单", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const av = src.slice(src.indexOf("function briefAuditValues()"), src.indexOf("function briefHistoryText"));
-  assert.match(av, /f\.funding && f\.funding\.ok/, "FDR 定盘值不在白名单：模型照抄「FDR001 1.32%」会被判编造");
-  assert.match(av, /titleNums\(f\.news\.items\)/, "线索标题数字不在白名单：照抄标题里的「1.7bp」会被判编造");
-  assert.match(av, /titleNums\(f\.search\.items\)/, "检索标题数字同理");
-});
 /* 版本闭包不在这里钉：scripts/check-version.sh + handlers 的版本钉子总测是唯一权威（v97 纪律）。 */
 
 /* ---- v126 · 债市行情实时直抓 + 更新时间标注 ---- */

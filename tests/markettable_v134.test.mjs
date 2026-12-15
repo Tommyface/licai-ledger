@@ -280,15 +280,6 @@ test("v134 收蛋绝不进 llmSnapText / llmSnapItems / marketCopyAi 函数体",
   }
 });
 
-test("v134 收蛋绝不进研判事实层 briefFacts / liveFactsForBrief / briefGaps / briefPack", () => {
-  for (const fn of ["briefFacts", "liveFactsForBrief", "briefGaps", "briefPack"]) {
-    const b = bodyOf(APP, fn);
-    assert.ok(b, `找不到 ${fn}`);
-    assert.doesNotMatch(b, /estimateEggs|realtimeTableText|realtimeTableHtml|收蛋|推算蛋数/i,
-      `${fn} 里混进了收蛋相关内容`);
-  }
-});
-
 test("v134 收蛋不进 marketAiBlock / marketAiTextSafe（aiText 是私有仓产物）", () => {
   const blk = marketAiBlock(MARKET);
   assert.ok(blk.length > 0, "真源 verified 应产出债市块");

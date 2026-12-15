@@ -182,7 +182,7 @@ export function liveHistCalc(rows, opts = {}) {
 }
 
 /** 百分比文案：先舍入再判号（-0.0004 不是「跌」，是 0）。
-    与 report.js 的 zeroFixed 同一套规矩：宁可少一位符号，不许出现 -0.00%。 */
+    宁可少一位符号，不许出现 -0.00%。 */
 export function histPctText(v) {
   if (!isNum(v)) return "";
   const r = round(v, 2);

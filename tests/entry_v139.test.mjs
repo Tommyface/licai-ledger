@@ -1,8 +1,7 @@
 /* v139 · 入口设计简化 P0 专项回归
    1. 命名统一：用户可见文案债市行情，注释与历史措辞不误伤
-   2. 按钮收敛：产品详情主操作 + 2 个原生 <details> 折叠，零新 JS handler
-   3. 产物名边界：弹层内「走势专题」保留（与研报区分，P1-11 钉住）
-   4. 版本钉：APP_VER/CACHE 动态同版本，不写死 vNN
+   2. 版本钉：APP_VER/CACHE 动态同版本，不写死 vNN
+   （E-3~E-7 的 AI 研判 / 走势断言已随 B4 删除；债市与版本钉保留）
    版本比对全部动态，避免总测「版本钉收敛一处」误伤。 */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -31,44 +30,6 @@ test("E-2 债市弹层标题改名，副标题 marketHintText 口径一致", () 
   assert.ok(app.includes("<h3>债市行情</h3>"), "债市弹层标题未改名");
   const hint = body("marketHintText");
   assert.ok(hint.includes("债市行情"), "marketHintText 副标题应为债市行情");
-});
-
-test("E-3 toast 路径提示指向新入口名，无旧路径残留", () => {
-  assert.ok(app.includes("持仓分析 → AI 研判"), "研判 toast 路径未同步");
-  assert.ok(app.includes("产品详情 → 走势分析"), "走势 toast 路径未同步");
-  assert.ok(!app.includes("持仓体检 → AI 研判"), "残留旧 toast 路径");
-  assert.ok(!app.includes("产品详情 → 走势专题"), "残留旧 toast 路径");
-});
-
-test("E-4 trendQuestionHint 改指「走势分析」入口", () => {
-  const t = readFileSync(new URL("../js/domain/trend.js", import.meta.url), "utf8");
-  assert.ok(t.includes("问走势请走「走势分析」"), "走势问答提示未改指新入口");
-});
-
-/* ---------- 2. 按钮收敛 ---------- */
-test("E-5 产品详情：主操作 + 2 个原生折叠，旧 5 颗平铺不再", () => {
-  const prod = body("renderProdDetail");
-  const seg = prod.slice(prod.indexOf("底层配置与申赎规则"));
-  assert.ok(seg.includes('onclick="closeSheet();openNav('), "主操作「录入净值」缺失");
-  const folds = seg.match(/<details class="card"/g) || [];
-  assert.equal(folds.length, 2, "应有 2 个原生 details 折叠（AI 研判 / 更多操作）");
-  assert.ok(seg.includes("AI 研判") && seg.includes("更多操作"), "两个折叠标题缺失");
-  assert.ok(seg.includes('onclick="openBriefProduct('), "折叠内研报入口缺失");
-  assert.ok(seg.includes('onclick="openBriefTrend(') && seg.includes(">走势分析</button>"), "折叠内走势分析入口缺失");
-});
-
-test("E-6 折叠零新增 JS handler：按钮函数都已在全局桥接清单", () => {
-  const need = ["openNav", "openBriefProduct", "openBriefTrend", "openDisc", "editProd"];
-  for (const fn of need) {
-    assert.ok(new RegExp(`${fn}[,}]`).test(app.slice(app.indexOf("Object.assign(window, {"))), `${fn} 未挂 window`);
-  }
-});
-
-/* ---------- 3. 产物名边界 ---------- */
-test("E-7 弹层内「走势专题」作为产物名保留（与研报区分）", () => {
-  // P1-11 钉住的检索文案仍在；入口改名不影响弹层产物名
-  assert.match(app, /走势专题允许联网找「最新金融信息」，但三条闸不变/);
-  assert.ok(app.includes('tm ? "走势专题" : "AI 研判"'), "弹层标题的产物名区分不应被改名");
 });
 
 /* ---------- 4. 版本钉（动态） ---------- */

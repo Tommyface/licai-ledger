@@ -71,7 +71,7 @@ import * as LV from "./js/core/livebond.js";
 /* v134：债市「实时行情表」+ 收蛋估算（调研报告落地层）。
    ★ 纯展示模块：聚合已有的此刻层 12 项 + 日终 33 格成一张表，零新数据源。
    ★ 收蛋是推算值，只在这里现算现渲染，绝不落 LIVE/MARKET/aiText，
-     绝不进 llmSnapText / liveFactsForBrief / briefFacts 任何模型装配链路。
+     绝不进 llmSnapText 或任何模型装配链路。
      隔离护栏与反向断言见 js/core/markettable.js 文件头与 tests/markettable_v134.test.mjs。 */
 import { realtimeTableHtml, realtimeTableText } from "./js/core/markettable.js";
 /* v118：宏观层 —— CPI / PPI / 制造业 PMI 的月度实际值，同样 JSONP 直连东财数据中心。
@@ -92,30 +92,6 @@ import * as AY from "./js/core/anysearch.js";
 import WEBANK_SHELF from "./js/core/webank-shelf.js";
 import { matchShelf, shelfTags, shelfClass, agentBanks, hasAgents, groupedFields,
   shelfMeta, shelfFreshness } from "./js/core/webank.js";
-/* v108：AI 研判（T4）—— 把「专家怎么想」收口成编排层。
-   这一层只做四件事：装配数据块 / 算指纹 / 容错解析 + 逐条校验 / 画卡片。
-   口径（数字本地算、明细档默认、不做收益预测、每条带依据、不修补坏 JSON）全部
-   收口在 js/domain/brief.js 的文件头注释里，改动前先读那五条。 */
-import { BRIEF_TIER_DETAIL, BRIEF_TIER_AGG, BRIEF_TIER_LABEL,
-  briefMetrics, briefFingerprint, extractJson, normBrief,
-  briefCardHtml, briefRawHtml, briefEmptyHtml, briefSummaryText,
-  /* v112：研报体。契约解析与卡片拼装在 brief.js，事实层在 report.js。 */
-  REPORT_PROMPT_VER, REPORT_INSTRUCTIONS, parseReport, reportCardHtml, reportSummaryText }
-  from "./js/domain/brief.js";
-import { reportSession, reportNavFacts, reportMarketFacts, reportPortfolioRows,
-  reportWatch, reportFactsText, reportNumberAudit,
-  /* v114（P1）：三档情景 + 日历胶囊。三档是三种速度，不是三个判断。 */
-  reportScenarios, reportCalHtml,
-  /* v125：信息面三路 → 数据块的纯函数（过滤/截断/口径收口都在 report.js，可单测）。 */
-  reportNewsFacts, reportFundingFacts, reportSearchFacts } from "./js/domain/report.js";
-/* v136：走势专题（P0）。纯函数层：口径体检 → 一致性检测 → 观察点/证伪线 → 专题事实块。
-   事实层复用 reportFactsText，模型调用复用 BRIEF 状态机与原生桥；不新增云端链路。 */
-import { TREND_PROMPT_VER, TREND_INSTRUCTIONS,
-  trendCaliber, trendConsistency, trendScenarios, trendFactsText,
-  trendAuditValues, trendWatcher, trendCaliberHtml, trendQuestionHint,
-  trendFreshness, trendFreshHtml }
-  from "./js/domain/trend.js";
-import { pubCalNext } from "./js/domain/pubcal.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -131,7 +107,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v145";
+const APP_VER = "v146";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -1409,11 +1385,11 @@ function openSheet(html) {
 }
 /* ★ v115：重绘一个已经打开着的弹层，用 openSheet()，**绝不要先 closeSheet()**。
    这里踩过一个很贵的坑：三个 render*Sheet 的开头都写着 closeSheet()，
-   而 closeSheet() 是「退一格历史」。研判每来一块数据就重绘一次，等于每来一块就退一格。
+   而 closeSheet() 是「退一格历史」。弹层每重绘一次就退一格。
    浏览器里 pushState 的退栈是同文档的，看不出问题；真机 WebView 上 goBack 落到
    初始导航条目会**重新加载文档**（MainActivity 里那条「goBack 落回本页」的注释
    记的就是这个），JS 上下文一重建，正在跑的那一发就没人接得住了 ——
-   用户看到的就是「切页面就把研判打断了」。
+   用户看到的就是「切页面就把请求打断了」。
    openSheet 本身已经做了三件事：换内容、显示遮罩、该压哨兵时压一条。够用。 */
 function closeSheet() {
   $("mask").classList.remove("show");
@@ -2257,9 +2233,9 @@ function saveDisc(pid) {
 const LLM = { phase: "idle", id: "", buf: null, meta: null, res: null, q: "", err: "",
   timer: 0, cfg: null, hasKey: false, costWarn: false, turns: [], turn: null, withData: false,
   host: "llm",
-  /* v140 P2-B：追问/研判的回投上下文。host 退化为「当前显示哪页」的显示标记，
+  /* v140 P2-B：追问的回投上下文。host 退化为「当前显示哪页」的显示标记，
      真正的「答案回来画哪里」由 askCtx.repaint 决定 —— 切页面不再画错窗口。
-     每次发问（llmSend / briefRun / 各自的 inflight 恢复）都重新登记。 */
+     每次发问（llmSend / inflight 恢复）都重新登记。 */
   askCtx: null };
 /** 登记这一问的回投去处：owner 仅作可读标记，repaint 是答案回来时真正调用的重绘函数。 */
 function llmAskFrom(owner, repaint) { LLM.askCtx = { owner, repaint }; }
@@ -2335,7 +2311,7 @@ function marketCopyAi() {
    这个复制的是本机现算的表（含收蛋推算，但整段免责一起带走）；aiText 那条是私有仓
    已核验的日终快照，给模型当依据用的。两条都只由用户手动点按触发，不自动外发。
    ★ 收蛋文本在此出现是「用户主动复制」，不是「自动装配进模型」——
-     llmSnapText / liveFactsForBrief / briefFacts 一条都不碰这里，见 v134 专项反向断言。 */
+     llmSnapText 与模型装配链路一条都不碰这里，见 v134 专项反向断言。 */
 function marketCopyTable() {
   const t = realtimeTableText(LIVE, MARKET, {
     phase: LV.livePhaseOf(new Date(), isTradeDay),
@@ -2413,7 +2389,7 @@ function llmEffTimeoutMs() {
  * 联网横幅的入参（v124 · P0）。判据来自 llmParse 的 grounding 字段（v121）：
  * grounded=true 只在 output[] 里有 web_search_call 且全部 completed ——
  * 200、顶层 tools、正文写「据财政部」都不算，那三种都是 v121 打靶抓到的假成功。
- * ★ 只在检索开关开着时才显示：研判按契约不联网，横幅一直挂着「未联网」是噪音；
+ * ★ 只在检索开关开着时才显示：关着检索还挂「未联网」横幅是噪音；
  *   开着检索才存在「真检索 / 假成功」的分辨问题。
  * @param {{grounded?:boolean, queries?:string[], citationsMissing?:boolean}|null|undefined} g
  * @returns {string} HTML；不该显示时返回空串
@@ -2510,9 +2486,7 @@ function llmSaveCfg() {
  * ★ 必须整份带上 baseUrl / model / apiStyle：原生 setConfig 是**整份覆盖**，
  *   少写一个键就等于把它清成默认值 —— 端点被清掉之后，用户点生成只会得到
  *   「还没配端点」，比不改更糟。所以这里从 LLM.cfg 原样搬，不自己拼。
- * ★ 为什么研判要单独有这条路：研判只读本机算好的数，检索对它毫无用处，却会让模型
- *   为了凑出处去搜。真机实测（2026-11-10）：同一份数据、同一个 spark-x2.6，
- *   开着 91 秒撞上原生 90 秒读超时、一个字没回来；关掉 15 秒回来。差别只在那一个勾。
+ * ★ 整份覆盖的代价：只改一个开关也得把端点与模型带齐，否则下一发就发不出去。
  * @param {boolean} on
  * @returns {boolean} 是否写成功
  */
@@ -2524,7 +2498,7 @@ function llmSetSearch(on) {
   const out = { baseUrl: c.baseUrl || "", model: c.model || "", search: !!on };
   if (llmCanStyle()) out.apiStyle = c.apiStyle === "chat" ? "chat" : "responses";
   /* v124：请求时长也必须整份带上 —— v121 给原生加了 readMs/budgetMs 之后，
-     这里少带一个键就等于把它清回默认值：用户调过 180 秒、点一下研判卡的「关掉检索」，
+     这里少带一个键就等于把它清回默认值：用户调过 180 秒、点一下「关掉检索」，
      超时又变回 90 秒，看起来像「设置自己会变」。 */
   if (llmCanTimeout()) {
     out.readMs = Number(c.readMs) || 90000;
@@ -2552,20 +2526,6 @@ function llmPresetXf() {
   if (search) search.checked = true;
   if (style) style.value = "responses";       /* 旧壳没有这个下拉，跳过即可 */
   toast("已填入讯飞 MaaS 预设（华北区 /v1 · spark-x2.6-4b）。核对后点「保存端点」生效；密钥请点「配置密钥」粘贴。", 5200);
-}
-/** 研判卡上的「先关掉检索」：只改开关、只重画，**不重发** —— 关和发是两件事，别合并。 */
-function briefSearchOff() {
-  if (!llmSetSearch(false)) return toast("只在本机 App 内可改这个开关", 3200);
-  toast("已关掉联网检索：研判用不上它；下面的追问也不会再带出处", 4600);
-  renderBriefSheet();
-}
-/** 超时卡上那一个按钮：关掉检索，立刻把同一份数据再发一次。
-    这是一次新的计费 —— 按钮上已经写明「另计一次」，不在代码里替用户省这一步。 */
-function briefSearchOffRetry() {
-  if (BRIEF.phase === "running") return;
-  if (!llmSetSearch(false)) return toast("只在本机 App 内可改这个开关", 3200);
-  toast("已关掉联网检索，正在重发", 3000);
-  briefRun(true);
 }
 /** 一轮问答的结果区。phase 只有 idle / running / done / error / timeout / cancelled 六种。
     标题那行「第 N 轮 · 问」是为了发出去之后还看得见发的是哪一句 —— 输入框发完就清了。 */
@@ -2608,12 +2568,6 @@ function llmResultHtml() {
 function llmHistoryHtml() {
   if (!LLM.turns.length) return "";
   const rows = LLM.turns.map((t, i) => {
-    /* v108：研判那一轮不在这里铺开 —— 它的完整结论就在上方卡片里，
-       再抄一遍等于同一份东西占两屏。它仍然会作为上文发给模型（llmTranscript 只读 q/a）。 */
-    if (t && t.briefRound) {
-      return `<div class="note" style="margin-top:8px">第 ${i + 1} 轮 · ${esc(t.q)}
-        <div class="cap" style="padding-top:4px">研判请求 · 结论不在此重复（追问时会作为上文发出去）</div></div>`;
-    }
     const src = (t.sources && t.sources.length)
       ? `<div class="cap" style="padding-top:4px">出处 ${t.sources.length} 条 · 形状 ${esc(t.shape || "—")}</div>`
       : `<div class="cap" style="padding-top:4px">这一轮没有可核实的出处</div>`;
@@ -2660,9 +2614,9 @@ function llmRepaint() {
     /* v140 P2-B：弹层关了就绝不把窗口弹回。设置页那块内联面板（非弹层）仍走 renderLlm。
        host 三态字面保留（market-page/livepoll 测试钉住），但回投去处以 askCtx 为准。 */
     const owner = LLM.askCtx && LLM.askCtx.owner;
-    if (owner !== "brief" && LLM.host !== "brief" && LLM.host !== "market") {
+    if (owner !== "market" && LLM.host !== "market") {
       renderLlm();
-      /* 与研判对称：答回来了但人不在那一屏，说一句就够，别把窗口弹回去。 */
+      /* 答回来了但人不在那一屏，说一句就够，别把窗口弹回去。 */
       if (LLM.phase === "done") toast("问的答回来了 — 点「接着问」就能看", 3800);
     }
     return;
@@ -2671,7 +2625,6 @@ function llmRepaint() {
      没有 askCtx 时退回 host 分派（兼容旧路径 / 历史调用）。 */
   if (LLM.askCtx && typeof LLM.askCtx.repaint === "function") { LLM.askCtx.repaint(); return; }
   if (LLM.host === "market") renderMarketSheet();
-  else if (LLM.host === "brief") renderBriefSheet();
   else renderLlmSheet();
 }
 /** 首页「债市晴雨表」入口副标题：把数据截止时点与核验状态摆到点开之前。
@@ -2827,8 +2780,7 @@ function llmPanelHtml(withMarket, heading) {
 }
 /** 宿主一：设置页「模型接入」。端点与模型配置只在这一页出现。 */
 function renderLlmSheet() {
-  /* 同 renderBriefSheet：重绘不退栈。这一个是追问的宿主，问题一样 —— 追问流式回来时
-     每块都重绘，每块都退一格历史。 */
+  /* 重绘不退栈：追问流式回来时每块都重绘，每块都退一格历史。 */
   if (!llmBridge()) { renderLlm(); return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4200); }
   llmReadCfg();
   const c = LLM.cfg || {};
@@ -2862,9 +2814,7 @@ function renderLlmSheet() {
       : `<div class="cap" style="padding-top:2px">这台机器的 App 还不支持调请求时长（更新 App 后这两栏才会出现），现在按默认 90 秒发。</div>`}
     <div class="chk-row"><label><input type="checkbox" id="llmSearch" ${c.search === false ? "" : "checked"}>
       要求端点做联网检索</label></div>
-    <div class="cap" style="padding-top:2px">追问要出处，靠的就是它。但<b>「AI 研判」用不上</b>：研判只读本机算好的数，
-      开着它模型会为了凑出处去搜 —— 真机实测同一份数据，开着 <b>91 秒</b>（撞原生 90 秒读超时，没回来），关掉 <b>15 秒</b>。
-      研判卡上有一键关闭，不必回这一页。v121 实测：这一档网关<b>不返回结构化引用</b>，
+    <div class="cap" style="padding-top:2px">追问要出处，靠的就是它。v121 实测：这一档网关<b>不返回结构化引用</b>，
       正文里的来源声明要逐条回源核对；横幅上的「已确认联网」只表示真的发生了检索动作。</div>
     <button class="btn gh" style="width:100%;margin-top:2px;white-space:nowrap" onclick="llmPresetXf()">讯飞 MaaS 预设（华北区 /v1 · spark-x2.6-4b · Responses）</button>
     <div class="row-btn" style="margin-top:2px">
@@ -2897,10 +2847,6 @@ function llmSend(text) {
   if (!bg.ok) return toast(bg.why, 6000);
   const q = String(text == null ? "" : text).trim();
   if (!q) return toast("先写一句要问的话", 2600);
-  /* v136 缺口④：问答快照只有单点净值，问「未来走势/会不会涨」会逼模型凭空推断。
-     命中就提示改走专题入口 —— 这一问不发出、不占轮次、不计费（判据在 trend.js，可单测）。 */
-  const trendHint = trendQuestionHint(q);
-  if (trendHint) return toast(trendHint, 6000);
   if (!LLM.hasKey || !(LLM.cfg && LLM.cfg.baseUrl)) return toast(llmDegrade({ inApp: true, hasKey: LLM.hasKey }) || "先配端点", 4200);
   /* 上一轮落进上文 —— 成 / 败 / 超时都算一轮，失败那轮多半已经到过端点。 */
   if (LLM.turn) { LLM.turns.push(LLM.turn); LLM.turn = null; }
@@ -2909,10 +2855,8 @@ function llmSend(text) {
   LLM.turn = { q, a: "", err: "", sources: [], dropped: [], shape: "", usage: { input: 0, output: 0 } };
   LLM.q = "";                 /* 输入框清空：发出去的那句已经在「第 N 轮 · 问」那一行上 */
   LLM.id = "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  /* v140 P2-B：登记这一问回投到哪里 —— 在研判弹层里问就回研判层，否则回模型接入页。
-     答案晚到时 llmRepaint 按 askCtx.repaint 回投，不再靠可变的 host 猜。 */
-  llmAskFrom(LLM.host === "brief" ? "brief" : "llm",
-    LLM.host === "brief" ? renderBriefSheet : renderLlmSheet);
+  /* v140 P2-B：登记这一问回投到哪里 —— 答案晚到时 llmRepaint 按 askCtx.repaint 回投。 */
+  llmAskFrom("llm", renderLlmSheet);
   /* 计时器和提示说的是同一个数：到 llmEffTimeoutMs() 就落「超时」，不加缓冲。
      v124：这个数跟着配置走 —— App 内把读超时调大时，页面也等得更久；
      页面计时器永远比原生读超时晚 15 秒，断开与报错只发生一次、来自原生那侧。 */
@@ -2921,7 +2865,7 @@ function llmSend(text) {
   try {
     /* 快照在勾了的时候才拼 —— 没勾，发出去的就是光的一句问题。 */
     const snap = LLM.withData ? llmSnapText() : "";
-    /* v115：先记账再发（理由同 briefRun）。追问这一槽存问题本身，重载后答回来能对上问的是哪句。 */
+    /* v115：先记账再发。这一槽存问题本身，重载后答回来能对上问的是哪句。 */
     inflightWrite("llm", { id: LLM.id, t0: Date.now(), q });
     b.ask(LLM.id, JSON.stringify(llmReq({
       input: llmRoundInput(LLM.turns, q, snap),
@@ -2984,7 +2928,6 @@ function llmTimeout(id) {
 
 window.__llmChunk = function (id, seq, total, text) {
   const who = llmRoute(id);
-  if (who === "brief") { briefChunk(seq, total, text); return; }
   if (who !== "llm" || LLM.phase !== "running") return;   /* 迟到的一律丢，别串到下一轮 */
   const r = llmChunkFeed(LLM.buf, Number(seq), Number(total), String(text == null ? "" : text));
   LLM.buf = r.st;
@@ -2996,10 +2939,8 @@ window.__llmChunk = function (id, seq, total, text) {
   }
 };
 window.__llmDone = function (id, metaJson) {
-  /* v108：研判与追问共用这一个回调，先分流再各走各的。分流必须在 clearTimeout 之前 ——
-     研判的计时器归 BRIEF.timer，追问的归 LLM.timer，串了就有一边永远不清。 */
+  /* 回传先按 id 分流，认不出的迟到答案一律丢；计时器只在认领成功后清。 */
   const who = llmRoute(id);
-  if (who === "brief") { briefDone(metaJson); return; }
   if (who !== "llm") return;
   if (LLM.timer) { clearTimeout(LLM.timer); LLM.timer = 0; }
   if (LLM.phase !== "running") return;                 /* 已经按超时落定：迟到的答案不再翻案 */
@@ -3010,7 +2951,7 @@ window.__llmDone = function (id, metaJson) {
      对不上的是类型，所以这一次连类型也钉进 check_bridge_guard.py 第 6 项。 */
   const rd = llmMetaOf(metaJson);
   const meta = rd.meta;
-  /* 同 briefDone：正常走分块，留一条 meta.body 的退路。 */
+  /* 正常走分块，留一条 meta.body 的退路。 */
   const metaBody = /** @type {any} */ (meta);
   const body = LLM.buf ? llmChunkJoin(LLM.buf)
     : (metaBody && typeof metaBody.body === "string" ? metaBody.body : "");
@@ -3668,13 +3609,6 @@ function renderProdDetail() {
     <div class="row-btn" style="margin-top:14px">
       <button class="btn pri" style="flex:1" onclick="closeSheet();openNav('${p.id}')">录入净值</button>
     </div>
-    <details class="card" style="margin:8px 0 0">
-      <summary class="card-t"><h2 style="font-size:13px">AI 研判</h2><span class="hint">本机整理 / 走势分析</span></summary>
-      <div class="row-btn" style="margin-top:8px">
-        <button class="btn gh" style="flex:1" onclick="openBriefProduct('${p.id}')">用 AI 读一遍（研报）</button>
-        <button class="btn gh" style="flex:1" onclick="openBriefTrend('${p.id}')">走势分析</button>
-      </div>
-    </details>
     <details class="card" style="margin:8px 0 0">
       <summary class="card-t"><h2 style="font-size:13px">更多操作</h2><span class="hint">配置 / 编辑</span></summary>
       <div class="row-btn" style="margin-top:8px">
@@ -5480,28 +5414,6 @@ function macroCacheSave() {
   try { localStorage.setItem(LS_MACRO, JSON.stringify(MC.macroPack(MACRO, MACRO_ST.at || Date.now()))); } catch (e) { }
 }
 
-/**
- * v118：把宏观压成研判事实层要的形状。没有就返回 null（调用方据此写「本轮没取到」）。
- * @returns {null|{items:Array<{key:string,name:string,valText:string,periodText:string,
- *   deltaText:string,period:string,val:number}>}}
- */
-function macroFactsForBrief() {
-  if (!MACRO) return null;
-  const items = [];
-  for (const it of MC.MACRO_ITEMS) {
-    const x = MACRO[it.key];
-    if (!x || !x.ok || !x.latest) continue;
-    items.push({
-      key: it.key, name: it.name,
-      valText: MC.macroValText(x.latest.val, it),
-      periodText: MC.macroPeriodText(x.latest.period),
-      deltaText: MC.macroDeltaText(x.latest.val, x.prev && x.prev.val, it),
-      period: x.latest.period,
-      val: x.latest.val,
-    });
-  }
-  return items.length ? { items } : null;
-}
 
 /**
  * v116：一颗按钮同时更新两层 —— 此刻层（东财直连）与日终层（私有仓快照）。
@@ -7588,70 +7500,10 @@ async function importFullBackup() {
    启动
    ============================================================ */
 
-/* ============================================================
-   T4 · AI 研判（v108）
-   ============================================================ */
-
-/* ---------- AI 研判（v108 · T4）----------
-   与上面的 LLM 会话是两套状态：研判是一次性任务（一次点击 = 一次请求），追问才是会话。
-   两套各自一个 id，回传靠 llmRoute() 分流 —— 共用 LLM.id 会让「研判回来的字」
-   串到「追问的缓冲」里，那种错从屏幕上完全看不出来。 */
-const LS_BRIEF = "licai.briefCache";
-/** 缓存版本：**与响应解析口径绑定**，解析方式一改就必须升。
-    v108 首版把整个 HTTP 响应壳（choices/message/usage）当成正文存了下来，
-    那一批条目里根本没有 verdict。不换代的话，v109 打开研判层会先命中这些坏缓存，
-    指纹又没变，于是连请求都不再发 —— 修好的代码永远跑不到。 */
-const BRIEF_CACHE_VER = 3;
-/** 研判缓存最多留几份：按目标（组合/每只产品）各一份，超了丢最旧的。
-    只存本机 —— 它含持仓判断，推云端等于把「我对某只产品的看法」多存一份。 */
-const BRIEF_CACHE_MAX = 8;
-/** 一次会话里最多点几次研判。与 LLM_MAX_ROUNDS 同理：每一份都是一次真实计费。 */
-const BRIEF_MAX_RUNS = 6;
-/* v140 P2-C：BRIEF 从单例改为「结果级按目标分槽 + 运行级单例」。
-   目的：研报与走势（乃至不同产品）各自持有自己的结论与进度，切目标只换
-   activeKey，不再「清空后把上一只的结论画到新目标头上」。
-
-   设计要点（改动面控制到 3 处：这里 / openBrief / briefInflightAdopt）：
-   - 结果级字段（target/phase/res/raw/err/dropped/shape/audit/grounding/fp/tier/
-     chars/ms/at/stale）用属性描述符代理到 byKey[activeKey] 这个「槽」；
-     下面 139 处 BRIEF.xxx 读写点因此一行都不用改，读写的仍是当前槽。
-   - 运行级字段（id/buf/timer/t0/runs）保持单例：同一时刻只有一发请求在飞，
-     回调按 BRIEF.id 认人（llmRoute），天然不会串到另一个目标 —— 分槽只分结果。 */
-const BRIEF_SLOT_DEFAULTS = {
-  target: null,          /* {kind:"portfolio"} | {kind:"product", id, mode?} */
-  phase: "idle",         /* idle | building | running | done | error */
-  fp: "", tier: BRIEF_TIER_DETAIL,
-  res: null, raw: "", err: "", at: 0, chars: 0, dropped: null,
-  /* v112：res 两种形状 —— "report"（研报体三段）/"brief"（旧 JSON 卡片），用 shape 分派。 */
-  shape: "", audit: null,
-  /* v124：这一份的联网判据；null = 没判过 / 未结构化。 */
-  grounding: null,
-  ms: 0,                 /* 上一次落定的实测耗时（毫秒）—— 90 秒读超时是硬约束 */
-  stale: "",             /* 缓存命中但指纹已变时的那句话 */
-};
-const BRIEF = {
-  byKey: Object.create(null),   /* key -> 结果级槽；key 见 briefKey() */
-  activeKey: "all",             /* 当前显示的槽 */
-  /* 运行级单例：一发在飞，回调按 id 认人，分槽不分这些。 */
-  id: "", buf: null, timer: 0, t0: 0, runs: 0,
-};
-/** 取（必要时建）一个结果级槽。 */
-function briefSlot(key) {
-  if (!BRIEF.byKey[key]) BRIEF.byKey[key] = Object.assign({}, BRIEF_SLOT_DEFAULTS);
-  return BRIEF.byKey[key];
-}
-/** 结果级字段的代理描述符：读写都落到当前 activeKey 的槽。 */
-for (const _k of Object.keys(BRIEF_SLOT_DEFAULTS)) {
-  Object.defineProperty(BRIEF, _k, {
-    configurable: true, enumerable: true,
-    get() { return briefSlot(BRIEF.activeKey)[_k]; },
-    set(v) { briefSlot(BRIEF.activeKey)[_k] = v; },
-  });
-}
 /* ---------- 「这一发还在路上」记录（v115）----------
-   WebView 被系统回收、或历史回退落到初始条目重载文档时，JS 里的 BRIEF.id / LLM.id
+   WebView 被系统回收、或历史回退落到初始条目重载文档时，JS 里的 LLM.id
    会跟着一起没掉。可原生的请求跑在 Java 线程上，不随文档死；它回传时按 id 找人，
-   找不到就当「不是我的」丢掉（llmRoute 的默认分支）—— 用户看到的就是「切页面把研判打断了」，
+   找不到就当「不是我的」丢掉（llmRoute 的默认分支）—— 用户看到的就是「切页面把追问打断了」，
    其实请求还在，只是没人接。
    所以发出去的那一刻把「我是谁、几点发的」写进本机，页面重新起来时接回来。
    ★ 只记 id 与时间，不记任何内容：这一条不是缓存，它只是一把钥匙。 */
@@ -7663,7 +7515,7 @@ function inflightRead() {
     return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
   } catch (e) { return {}; }
 }
-/** @param {"brief"|"llm"} slot @param {any} o 传 null = 删掉这一槽 */
+/** @param {"llm"} slot @param {any} o 传 null = 删掉这一槽 */
 function inflightWrite(slot, o) {
   try {
     const all = inflightRead();
@@ -7674,713 +7526,6 @@ function inflightWrite(slot, o) {
 }
 function inflightClear(slot) { inflightWrite(slot, null); }
 
-/** v136：这一份是不是「走势专题」。mode 挂在 target 上，缓存键 / 指纹 / 指令 /
-    事实块 / 卡片全部按它分派 —— 同一条 BRIEF 状态机，不另建一条请求链路。 */
-function trendMode() { return !!(BRIEF.target && BRIEF.target.mode === "trend"); }
-/** 研判缓存键：组合与单只分开存，互不覆盖；专题再单独一格，别把研报结论画到专题头上。 */
-function briefKey(t) {
-  const x = t || BRIEF.target || { kind: "portfolio" };
-  return (x.kind === "product" ? "p:" + String(x.id || "") : "all")
-    + (x.mode === "trend" ? "|trend" : "");
-}
-function briefCacheRead() {
-  try {
-    const raw = localStorage.getItem(LS_BRIEF);
-    const o = raw ? JSON.parse(raw) : null;
-    return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
-  } catch (e) { return {}; }
-}
-function briefCachePut(entry) {
-  try {
-    const all = briefCacheRead();
-    all[briefKey()] = Object.assign({}, entry, { ver: BRIEF_CACHE_VER });
-    const keys = Object.keys(all);
-    /* 超量按 at 从旧到新丢 —— 缓存只是省一次请求，不是账本，丢了不心疼。 */
-    if (keys.length > BRIEF_CACHE_MAX) {
-      keys.sort((a, b) => (Number(all[a] && all[a].at) || 0) - (Number(all[b] && all[b].at) || 0));
-      for (const k of keys.slice(0, keys.length - BRIEF_CACHE_MAX)) delete all[k];
-    }
-    localStorage.setItem(LS_BRIEF, JSON.stringify(all));
-  } catch (e) { /* 存不下不影响这一次的结果：结论已经在屏幕上 */ }
-}
-function briefCacheGet() {
-  const e = briefCacheRead()[briefKey()];
-  if (!e || typeof e !== "object") return null;
-  /* 解析口径换代前的条目一律不认：它们可能是拿「整个响应壳」当正文存下的，
-     认了就会让修好的代码永远跑不到（见 BRIEF_CACHE_VER 那段）。 */
-  if (Number(e.ver) !== BRIEF_CACHE_VER) return null;
-  if (Number(e.at) <= 0 || (!e.res && !e.raw)) return null;
-  return e;
-}
-/** 宿主三：AI 研判（v108）。上部是一份结论，下部是追问框 —— 追问走的就是宿主一那套
-    （同一个 llmPanelHtml、同一套轮次与计费口径），所以"和现在一样"是结构上的一样，
-    不是照着画了一遍。 */
-function renderBriefSheet() {
-  const tm = trendMode();
-  /* ★ 这里原来有一句 closeSheet()。它是「切页面就打断研判」的元凶：
-     每次重绘都退一格历史，真机上退到初始条目会重载文档。详见 openSheet 下面那段。 */
-  let pack = null, packErr = "";
-  try { pack = briefPack(); } catch (e) { packErr = String(e); }
-  const label = briefTargetLabel();
-  const built = pack && pack.built;
-  const chars = built ? built.chars : (BRIEF.chars || 0);
-  const running = BRIEF.phase === "running";
-  /* 指纹变了 = 台账或债市有更新，下面这份是旧的。这句话必须画在卡片上方，
-     画在卡片里会被当成"结论的一部分"读过去。 */
-  let stale = "";
-  if ((BRIEF.res || BRIEF.raw) && BRIEF.fp && pack && pack.fp && pack.fp !== BRIEF.fp) {
-    stale = "数据或时点已变（这份生成于 " + briefTimeText(BRIEF.at) + "）—— 点「重新生成」看新的";
-  }
-  const hasOut = !!(BRIEF.res || BRIEF.raw);
-  /* v113：检索开关的状态要在这一屏就能看见、能关 —— 用户没有理由为了关一个勾跑一趟设置页。 */
-  const searchOn = !!(llmBridge() && LLM.cfg && LLM.cfg.search !== false);
-  const btnText = running ? "生成中…"
-    : (BRIEF.phase === "error" ? "重试（另计一次）"
-      : (hasOut ? "重新生成（另计一次）"
-        : (tm ? "生成走势专题（1 次请求）" : "生成研报（1 次请求）")));
-  const tierBtn = (t, txt) => `<button class="bf-chip${BRIEF.tier === t ? " on" : ""}"
-      onclick="briefTierSet('${t}')" ${running ? "disabled" : ""}>${txt}</button>`;
-  const area = briefCardArea(stale);
-  openSheet(`<div class="sheet-t"><h3>${tm ? "走势专题" : "AI 研判"}</h3><button class="x" onclick="closeSheet()">✕</button></div>
-    <div class="tabs" style="margin:0 0 10px">
-      <button class="${tm ? "" : "on"}" onclick="briefSwitchMode('')">研报</button>
-      <button class="${tm ? "on" : ""}" onclick="briefSwitchMode('trend')">走势分析</button>
-    </div>
-    <div class="bf-bar">
-      <div class="bf-tgt"><b>${esc(label)}</b>
-        <span>${esc(BRIEF_TIER_LABEL[BRIEF.tier] || BRIEF_TIER_LABEL[BRIEF_TIER_DETAIL])} · 本次 ${chars} 字</span>
-      </div>
-      <button class="btn pri bf-go" ${running ? "disabled" : ""} onclick="briefRun(${hasOut ? "true" : "false"})">${btnText}</button>
-    </div>
-    <div class="bf-chips">${tierBtn(BRIEF_TIER_DETAIL, "明细档")}${tierBtn(BRIEF_TIER_AGG, "聚合档（不发产品名）")}</div>
-    ${tm ? `<div class="row-btn" style="margin:0 0 10px"><button class="btn gh" style="flex:1" ${running ? "disabled" : ""} onclick="trendInfoRefresh()">更新信息面（新闻快照 + 检索）</button></div>` : ""}
-    ${built ? `<div class="cap" style="padding:2px 0 8px">本次会发到端点：<b>${tm ? "走势专题数据块" : "研报数据块"} ${built.chars} 字</b>（${tm ? "口径体检 + 净值轨迹 + 并列情景 + 观察点/证伪线" : (built.kind === "product" ? "净值轨迹 + 本地测算" : "持仓一览 + 本地测算")} + 债市表，全部由本机算出；模型只写怎么读${tm ? "、看什么" : ""}）</div>` : ""}
-    ${searchOn ? (tm ? `<div class="note" style="margin:0 0 10px">
-      端点开着<b>「要求端点做联网检索」</b>。走势专题允许联网找「最新金融信息」，但三条闸不变：
-      检索内容只以<b>线索 · 待核</b>入数据块；<b>检索正文里的数字不进审计白名单</b>，模型照抄就会被数字审计判红；
-      真机实测开着检索明显更慢（91 秒撞 90 秒读超时的案例），赶时间可以先关。
-      <div class="row-btn" style="margin-top:8px">
-        <button class="btn gh" style="flex:1" onclick="briefSearchOff()">本次先关掉检索（不重发）</button>
-      </div>
-    </div>` : `<div class="note r" style="margin:0 0 10px">
-      端点开着<b>「要求端点做联网检索」</b>，研判用不上它 —— 模型为了凑出处会去搜。
-      真机实测：同一份数据、同一个模型，开着 <b>91 秒</b>（撞原生 90 秒读超时，一个字没回来），关掉 <b>15 秒</b>。
-      <div class="row-btn" style="margin-top:8px">
-        <button class="btn gh" style="flex:1" onclick="briefSearchOff()">先关掉检索（不重发）</button>
-      </div>
-      <div class="cap" style="padding:6px 0 0">关掉之后，下面的追问也不会再带出处 —— 需要出处时回设置页再勾上。</div>
-    </div>`) : ""}
-    ${packErr ? `<div class="note r">装配数据块时出错：${esc(packErr)}</div>` : ""}
-    ${area}
-    <div class="cap" style="padding:10px 0 0">
-      发出去的是<b>产品明细</b>：名称、机构、代码、风险级、业绩基准、净值与日期、份额、成本、持有天数
-      ${DATA.settings.hideAmount ? "（本机开着「隐藏金额」，份额与成本已隐去）" : ""}。
-      结论只存本机，<b>不写台账、不推云端</b>；模型说的话不会自动改任何一条数据。
-      点一次按钮就是一次请求、一次计费 —— 数据没变时第二次点击不会再发（除非按「重新研判」）。
-    </div>
-    ${llmPanelHtml(false, tm ? "追问这一份专题" : "追问这一份研判")}`);
-}
-/**
- * 卡片区（v112）。
- *
- * ★ 与 v108~v111 的结构性差别：**事实区（两张表 + 观察项 + 缺口）永远先画**，
- *   它不依赖模型、不等任何回传；模型那一份只是接在下面的三段解读。
- *   这样超时、报错、取消、断网四种情况下，屏幕上都不会只剩一句抱歉 ——
- *   两张表和本地算出来的结论一直在。v109/v111 的「等 90 秒什么都没有」就是
- *   把「有没有结论」当成了「要不要画东西」，这一版从结构上把两件事拆开了。
- * @param {string} stale
- */
-function briefCardArea(stale) {
-  let facts = null;
-  try {
-    facts = briefPack().facts;
-  } catch (e) {
-    /* 本地装配失败：这是唯一「连表都画不出来」的情况，必须说清楚不是端点的问题。 */
-    return `<div class="bf bf-err"><b>本地数据装配失败</b><div>${esc(String(e))}</div>
-      <div class="bf-run-s">不是端点的问题：有一条本机数据读不出来，修好之前点生成也没有用。</div></div>`;
-  }
-  const opt = {
-    facts, tier: BRIEF.tier, chars: BRIEF.chars, ms: BRIEF.ms,
-    dropped: BRIEF.dropped, audit: BRIEF.audit, stale,
-    /* 没生成过就没有「生成时间」这一行 —— 画一句「时间不明」等于告诉读者这里本该有个时间。 */
-    atText: BRIEF.at ? briefTimeText(BRIEF.at) : "",
-  };
-  /* v136：口径横幅是本地体检算出来的，与模型回传无关 —— 超时/降级/网页版没桥
-     四种情况下它都照画，且必须排在最上面：先看清主口径，再读下面的结论。
-     v137（P1）：紧跟着画信息面四路时点横幅（渲染层现算，不进指纹）——
-     超龄的信息面必须亮出来，不能静默当「最新」用。 */
-  const banner = trendMode()
-    ? trendCaliberHtml(facts.caliber)
-      + trendFreshHtml(trendFreshness({ news: NEWS, ay: AY_PACK, market: MARKET, live: LIVE }))
-    : "";
-  if (BRIEF.res && BRIEF.shape === "brief") {
-    /* 旧口径的结论（v108~v111 存下的条目，或模型按旧格式回的）：事实区照画，
-       结论用它自己那张条目卡 —— 强行塞进研报模板会丢掉 basis 标签。 */
-    return banner + groundBannerHtml(BRIEF.grounding)
-      + reportCardHtml(Object.assign({ rep: null, placeholderHtml: "" }, opt))
-      + briefCardHtml(BRIEF.res, {
-        tier: BRIEF.tier, chars: BRIEF.chars, dropped: BRIEF.dropped, stale,
-        atText: briefTimeText(BRIEF.at), ms: BRIEF.ms,
-      });
-  }
-  if (BRIEF.res) return banner + groundBannerHtml(BRIEF.grounding)
-    + reportCardHtml(Object.assign({ rep: BRIEF.res }, opt));
-  if (BRIEF.raw) {
-    return banner + groundBannerHtml(BRIEF.grounding)
-      + reportCardHtml(Object.assign({ rep: null, placeholderHtml: "" }, opt))
-      + briefRawHtml(BRIEF.raw, { stale, atText: briefTimeText(BRIEF.at) });
-  }
-  let ph = "";
-  if (BRIEF.phase === "running") {
-    ph = `<div class="rp-sec"><div class="bf-run"><div class="bf-dot"></div>
-      <div><b>正在写解读</b><div class="bf-run-s">上面两张表已经算好，不用等它 · 检索关掉时通常 15 到 40 秒 · 超过 90 秒原生会断开</div></div></div>
-      <button class="btn gh" style="width:100%;margin-top:8px" onclick="briefCancel()">取消这一份（不再等 · 已发出的那一发撤回不了）</button></div>`;
-  } else if (BRIEF.phase === "error") {
-    /* v113：超时这一档必须能一键自救。老文案让人「去设置页取消勾选再回来重试」——
-       一路点过去，回到研判层时上下文已经散了，多数人就放弃了。 */
-    const tmo = /timeout|timed\s*out|超时/i.test(BRIEF.err || "");
-    const canOff = tmo && !!(llmBridge() && LLM.cfg && LLM.cfg.search !== false);
-    ph = `<div class="rp-sec"><div class="bf bf-err" style="margin:0"><b>解读没生成出来</b><div>${esc(BRIEF.err || "原因不明")}</div>
-      <div class="bf-run-s">${BRIEF.ms ? "用时 " + Math.max(1, Math.round(BRIEF.ms / 1000)) + " 秒 · " : ""}表格与结论是本地算的，不受影响；代码不会自己重发。</div>
-      ${canOff ? `<button class="btn pri" style="width:100%;margin-top:8px" onclick="briefSearchOffRetry()">关掉联网检索再发一次（另计一次）</button>` : ""}</div></div>`;
-  } else if (!llmBridge()) {
-    ph = `<div class="rp-sec"><div class="rp-none">网页版没有模型桥：密钥与端点都在 App 里，解读只在手机上能生成。<b>上面两张表照常可用。</b></div></div>`;
-  } else if (!LLM.hasKey || !(LLM.cfg && LLM.cfg.baseUrl)) {
-    ph = `<div class="rp-sec"><div class="rp-none">还没配端点或密钥。去「设置 → 模型接入」填好，回来点上面的按钮。<b>上面两张表不受影响。</b></div></div>`;
-  } else {
-    ph = `<div class="rp-sec"><div class="rp-none">点上面的「生成研报」，让模型写三段怎么读这两张表。上面这些是本地算的，不用等它。</div></div>`;
-  }
-  return banner + reportCardHtml(Object.assign({ rep: null, placeholderHtml: ph }, opt));
-}
-/**
- * 同一个目标吗？研判「生成中能不能重新打开」全靠这一条判断。
- * @param {{kind?: string, id?: string}} [t]
- * @returns {boolean}
- */
-function briefSameTarget(t) {
-  const a = BRIEF.target || { kind: "portfolio" };
-  const b = t || { kind: "portfolio" };
-  if ((a.kind || "portfolio") !== (b.kind || "portfolio")) return false;
-  /* v136：同一只产品的「研报」与「走势专题」是两份不同的结论，不能互相顶掉。 */
-  if (String(a.mode || "") !== String(b.mode || "")) return false;
-  if ((a.kind || "portfolio") !== "product") return true;
-  return String(a.id || "") === String(b.id || "");
-}
-/**
- * 打开研判层。
- * @param {{kind?: string, id?: string}} [t]
- */
-function openBrief(t) {
-  /* ★ v115：生成中也允许打开 —— 这里原来是一句 toast 之后直接 return，
-     于是「切走再回来」看到的是「点了没反应」，屏幕上什么都没有，用户只能以为被打断了。
-     口径：同一个目标就正常打开看进度（卡上有用时和取消按钮）；
-     换目标才提示 —— 换目标必须清状态，那一发就真白费了。 */
-  if (BRIEF.phase === "running") {
-    if (!briefSameTarget(t)) {
-      return toast("这一份（" + briefTargetLabel() + "）还在生成，等它落定再换目标 — 现在打开就是它", 4200);
-    }
-    LLM.host = "brief";
-    renderBriefSheet();
-    return;
-  }
-  /* v140 P2-C：切目标 = 换 activeKey 到那个槽，各槽结论/进度互不覆盖。
-     briefCacheGet/Put 都按 briefKey() 取当前槽，所以下面这段"清 + 读缓存"仍只作用于新槽。 */
-  const next = t || { kind: "portfolio" };
-  BRIEF.activeKey = briefKey(next);
-  BRIEF.target = next;
-  LLM.host = "brief";
-  /* 新槽没有就建一个空槽（briefSlot 里给了全字段默认），再按缓存回填；
-     不清别的槽 —— 这是分槽与旧单例最本质的区别。 */
-  BRIEF.res = null; BRIEF.raw = ""; BRIEF.err = ""; BRIEF.dropped = null;
-  BRIEF.shape = ""; BRIEF.audit = null; BRIEF.grounding = null;
-  BRIEF.fp = ""; BRIEF.at = 0; BRIEF.ms = 0; BRIEF.phase = "idle";
-  const e = briefCacheGet();
-  if (e) {
-    BRIEF.tier = e.tier === BRIEF_TIER_AGG ? BRIEF_TIER_AGG : BRIEF_TIER_DETAIL;
-    BRIEF.fp = String(e.fp || ""); BRIEF.at = Number(e.at) || 0;
-    BRIEF.chars = Number(e.chars) || 0;
-    BRIEF.ms = Number(e.ms) || 0;
-    BRIEF.res = e.res || null; BRIEF.raw = String(e.raw || "");
-    BRIEF.dropped = e.dropped || null;
-    BRIEF.shape = String(e.shape || "");
-    BRIEF.audit = e.audit || null;
-    BRIEF.grounding = e.grounding || null;
-    BRIEF.phase = (BRIEF.res || BRIEF.raw) ? "done" : "idle";
-  }
-  renderBriefSheet();
-}
-function openBriefPortfolio() { openBrief({ kind: "portfolio" }); }
-function openBriefProduct(pid) {
-  const p = DATA.products.find(x => x.id === pid);
-  if (!p) return toast("产品不存在，请刷新后重试");
-  openBrief({ kind: "product", id: pid });
-}
-/** v136 走势专题入口：产品详情页那颗按钮。先挡住「序列不足」这一档 ——
-    只有 1 个点时口径体检、三档情景、证伪线全都算不出来，发出去就是让模型编。 */
-function openBriefTrend(pid) {
-  const p = DATA.products.find(x => x.id === pid);
-  if (!p) return toast("产品不存在，请刷新后重试");
-  if (navSeries(p).filter(x => isFinite(Number(x[1])) && Number(x[1]) > 0).length < 2) {
-    return toast("这只产品的净值序列不足 2 个披露点，走势专题需要至少两个点 —— 先去「录入净值」", 5600);
-  }
-  openBrief({ kind: "product", id: pid, mode: "trend" });
-}
-function briefTierSet(t) {
-  if (BRIEF.phase === "running") return toast("生成中不能换档，等它落定", 3000);
-  BRIEF.tier = t === BRIEF_TIER_AGG ? BRIEF_TIER_AGG : BRIEF_TIER_DETAIL;
-  renderBriefSheet();
-}
-/** v140 P1-5：研判弹层内「研报 / 走势分析」目标切换。
-    复用 openBrief 既有的清状态 + 读对应 key 缓存（briefKey 已按 mode 分 4 格），
-    不另造清理逻辑。生成中拦截（与 openBrief 同一口径）；切走势沿用 openBriefTrend
-    的「序列≥2 点」准入，避免1个点时让模型编。 */
-function briefSwitchMode(mode) {
-  if (BRIEF.phase === "running") return toast("这一份还在生成，等它落定再切换", 3000);
-  const want = mode === "trend" ? "trend" : "";
-  const x = BRIEF.target || { kind: "portfolio" };
-  if (want === "trend" && x.kind === "product") {
-    const p = DATA.products.find(z => z.id === x.id);
-    if (p && navSeries(p).filter(v => isFinite(Number(v[1])) && Number(v[1]) > 0).length < 2) {
-      return toast("这只产品净值序列不足 2 个披露点，走势分析至少要两个点 —— 先去「录入净值」", 5600);
-    }
-  }
-  if (x.kind === "product") return openBrief({ kind: "product", id: x.id, mode: want });
-  return openBrief({ kind: "portfolio", mode: want });
-}
-
-/** v137 P1：一键刷新信息面（走势专题面板那颗按钮）。
-    顺序 = 新闻快照（newsRefresh force 旁路 TTL；通道 off / 未配置同步时它自己
-    短路并说清原因，不会炸）→ AnySearch 检索（有 key 才发，「一次检索一次配额」
-    铁律不变）。债市快照与盘中参考**不在这里代刷**：它们各有自己的时效口径与
-    刷新入口（债市页「更新此刻」），横幅负责指出谁过期、面板只管它管得动的两路。
-    刷完 briefRepaint() 让时点横幅立刻反映新时点；不触碰 BRIEF 结论与指纹 ——
-    指纹不含新鲜度，这一下不会把「数据没变直接用上一份」的省费闸打碎。 */
-let _trendInfoBusy = false;
-async function trendInfoRefresh() {
-  if (_trendInfoBusy) return;
-  _trendInfoBusy = true;
-  toast("刷新信息面：新闻快照 → 检索（若已配 key）", 2600);
-  try {
-    await newsRefresh({ force: true });
-    if (nativeFetchAvailable() && ayHasKey()) await anysearchRun();
-    toast("信息面已更新 —— 过期与否看专题里的时点横幅", 3600);
-  } finally {
-    _trendInfoBusy = false;
-    briefRepaint();
-  }
-}
-
-/* ---------- AI 研判：装配 / 发送 / 回传（v108 · T4）----------
-   与追问的最大区别：研判是**一次性任务**，一次点击 = 一次请求 = 一次计费。
-   所以这里没有多轮、没有自动重试，失败就是失败，重来的按钮在人手里。 */
-
-/** 每只产品的事实（供研报的事实层装配）。
-    指标全在本地算完再交出去 —— 模型拿不到原始序列，也就没有"自己算一遍"的机会。 */
-function briefItems() {
-  const rows = DATA.products.map(p => {
-    const pos = position(p);
-    return {
-      id: p.id, name: p.name, inst: p.inst, code: p.prodCode || p.code || "",
-      risk: p.riskLevel, benchmark: p.benchmark || "",
-      kind: p.inst || "未填",
-      nav: pos.lastNav, navDate: pos.lastDate || "",
-      shares: pos.shares, cost: pos.cost, holdDays: pos.holdDays,
-      /* v114：横向表的「占比」列。金额隐藏时手头根本没有份额，硬算会得到一串 0%。 */
-      value: (Number(pos.shares) || 0) * (Number(pos.lastNav) || 0),
-      state: pos.inTransit ? "在途（份额未确认）"
-        : (pos.shares > 0 ? "持仓中" : (hasAnyTradeIn(p, DATA.trades) ? "已清仓" : "从未建仓")),
-      metrics: briefMetrics(navSeries(p)),
-      /* v112：组合层研报要算「每只距前高多少 bp」，那需要序列本身。
-         这一段只进本地计算，不进请求 —— 模型看到的永远是算好的结论。 */
-      series: navSeries(p),
-    };
-  });
-  /* 占比在全部行算完后回填（需要分母）。这一段只用于本地渲染，不进请求。
-     ★ 只有一只真正持有时不显示占比：那时它必然是 100%，其余是「—」——
-       看着像算错了，其实只是分母只有一个。 */
-  const held = rows.filter(r => isFinite(r.value) && r.value > 0);
-  const total = held.reduce((s, r) => s + r.value, 0);
-  for (const r of rows) r.w = held.length > 1 && total > 0 && r.value > 0 ? r.value / total : null;
-  return rows;
-}
-/** 目标名（画在弹层标题与按钮上）。 */
-function briefTargetLabel() {
-  const t = BRIEF.target || { kind: "portfolio" };
-  if (t.kind === "product") {
-    const p = DATA.products.find(x => x.id === t.id);
-    return p ? prodLabel(p) : "这只产品";
-  }
-  return "整个组合";
-}
-/**
- * 这份研报「拿不到什么」。与 report.js 的 reportWatch 分工：
- * 观察项说「本机看到了什么异常」，缺口说「本机根本看不到什么」。
- *
- * ★ 必须跟盘中数据同源，不能写死。v117 之前这里是三条常量，那是 v116 之前的事实——
- * 一旦盘中拿到 T/TL 主力，缺口里还写「无法区分现券领先还是期货领先」，
- * 模型就会照着缺口判「这块没有」，把已经摆在它面前的期货价一起丢掉。
- * 实际发生过：正文写成「本机没有 DR001 / DR007 和今日国债期货」，
- * 而同一份数据里 T 主力就在那儿。
- * @param {{items?:{key:string}[]} | null} live
- */
-function briefGaps(live) {
-  const keys = Array.isArray(live && live.items) ? live.items.map(it => it.key) : [];
-  const hasFut = keys.includes("T") || keys.includes("TL");
-  const hasRepo = keys.includes("GC007");
-  const out = [
-    hasRepo
-      /* 有 GC007 也只能说「只有交易所口径」。它和 DR007 不是一回事，
-         直接写「没有 DR001/DR007」会被读成「资金面一项数据都没有」。 */
-      ? "资金面：只有交易所回购 GC007，没有银行间 DR001 / DR007（两者口径不同，不能互替）"
-      : "资金面：没有 DR001 / DR007，判断「回笼是自然到期还是收紧」缺依据",
-  ];
-  if (!hasFut) out.push("国债期货：无法区分现券领先还是期货领先");
-  out.push("信用二永成交：只看得到 AAA 曲线，看不到活跃券利差");
-  return out;
-}
-/**
- * 事实层：这一期研报的全部数字，**全在本地算完**（v112）。
- * 与 briefPack 的分工：这个只产出结构化事实（表格 + 观察项），不发请求、不进指纹；
- * briefPack 把它拼成请求。
- */
-/** 研判里带哪几项：只取核心 5 项。10 项全塞进去，模型反而抓不住重点 ——
-    研报正文只有三段，给它的数越多，越容易写成报菜名。其余 5 项债市页随时能看。 */
-/* v118：指数进研判 —— 「今天债市整体涨跌」是最直观的一个维度，不该只在页面上看得到。
-   排在利率前面，因为进场先说整体、再说期限结构。
-   同日补 5 年：2026-11-10 那天 5 年单边上行 5bp，是四个期限里最大的异动，
-   而原来的 7 项里没有它 —— 研判会漏掉当天最该讲的那件事。 */
-const BRIEF_LIVE_KEYS = ["IDX_GZ", "IDX_QZ", "CN10Y", "CN30Y", "CN5Y", "T", "TL", "GC007"];
-
-/**
- * v117：把此刻层压成研判事实层要的形状。
- * 没有数据就返回 null —— 调用方据此整段不写，模型也就不会知道有实时行情，
- * 而不是拿一个空壳让它以为「今天没开盘」。
- * @returns {{atText:string, phaseLabel:string, srcText:string,
- *   items:{name:string,valText:string,chgText:string}[], missText:string, nums:number[]}|null}
- */
-function liveFactsForBrief() {
-  if (!LIVE || !LIVE.quotes) return null;
-  /* 新鲜度闸门：缓存里的「此刻」可能来自昨天或上一场，跨日或超过 90 分钟就不许
-     再叫「此刻」—— 宁可整段不给，也不能拿旧价冒充实时。判据在 liveFresh()，那边有测试。 */
-  if (!LV.liveFresh(LIVE)) return null;
-  const q = LIVE.quotes;
-  /* v119：指数的 5 日 / 20 日一起进事实层。页面看得到、研判看不到，
-     模型就会说「只能看到今天」—— 这正是 v117 那次的教训。 */
-  const hv = histView();
-  const items = [], nums = [];
-  for (const k of BRIEF_LIVE_KEYS) {
-    const x = q[k];
-    if (!x || !isFinite(x.val)) continue;
-    const h = hv && hv[k];
-    const histParts = [];
-    if (h && h.ok) {
-      if (isFinite(h.d5)) histParts.push("5日 " + LV.histPctText(h.d5));
-      if (isFinite(h.d20)) histParts.push("20日 " + LV.histPctText(h.d20));
-      /* 5 日 / 20 日的分子分母也进白名单，否则模型照抄会被判「编造」 */
-      if (isFinite(h.d5)) nums.push(Math.round(h.d5 * 100) / 100);
-      if (isFinite(h.d20)) nums.push(Math.round(h.d20 * 100) / 100);
-    }
-    items.push({
-      key: k,
-      name: x.name,
-      /* ★ 指数与期货都不带 %（一个点位、一个价格）。v118 加指数时这里漏改过一次，
-         会让「国债指数 232.41%」写进研判 —— 单位错在事实层，模型无法自查。 */
-      valText: LV.liveValText(x) + ((x.kind === "price" || x.kind === "index") ? "" : "%"),
-      chgText: LV.liveChgText(x),
-      histText: histParts.join("、"),
-    });
-    nums.push(x.val);
-    if (isFinite(x.bp)) nums.push(x.bp);
-    if (isFinite(x.pct)) nums.push(x.pct);
-  }
-  if (!items.length) return null;
-  const at = new Date(LIVE.at || Date.now());
-  const phase = LV.livePhaseOf(at, isTradeDay);
-  const hh = String(at.getHours()).padStart(2, "0");
-  const mi = String(at.getMinutes()).padStart(2, "0");
-  return {
-    atText: `${hh}:${mi}`,
-    phaseLabel: (phase && phase.label) || "盘中",
-    srcText: "东方财富行情",
-    items, nums,
-    missText: LV.liveMissText(LIVE),
-  };
-}
-
-/* v125：信息面 → 研判数据块的三路合流（过滤/截断/口径收口在 report.js 的
-   reportNewsFacts / reportFundingFacts / reportSearchFacts 纯函数里，可单测；
-   这里只做本机数据到纯函数的搬运）。三路全部 verified=false / 待核口径，
-   只进数据块当线索；不进事实层、不自动改账。缺数据显式写「没有」，绝不静默。 */
-const newsFactsForBrief = () => {
-  const n = NEWS;
-  return n ? reportNewsFacts(n.clues, n.asOf, Date.now()) : null;
-};
-const fundingFactsForBrief = () => {
-  const n = NEWS;
-  return n ? reportFundingFacts(n.funding, n.gaps) : null;
-};
-const searchFactsForBrief = () => reportSearchFacts(AY_PACK);
-
-function briefFacts() {
-  const t = BRIEF.target || { kind: "portfolio" };
-  const all = briefItems();
-  const td = today();
-  const mk0 = reportMarketFacts(MARKET, td);
-  /* v117：盘中参考价先算 —— 时点的「叙述重心」要看着它写（有实时数据 / 没有，
-     是两句完全不同的话），所以它必须排在 reportSession 之前。 */
-  const lvBrief = liveFactsForBrief();
-  /* 时点要看着「今天有没有收盘数据」判断，所以 market 先算。 */
-  const ses = reportSession(0, td, mk0 && mk0.ok ? mk0.asOf : "",
-    lvBrief ? lvBrief.atText : "");
-  const mk = mk0;
-  const agg = BRIEF.tier === BRIEF_TIER_AGG;
-  /* v114：公开日历一次算好，两处用 —— 请求里给模型，卡片上给用户。
-     days=21 是有意的：太远的日子对「这周要不要动」没有意义，反而稀释注意力。
-     v118：limit 4 → 6。加了 CPI/PPI 与 PMI 两条公布窗口之后，4 条额度会被
-     缴准/税期/LPR/MLF 占满，宏观那条永远轮不到显示 —— 用户要的「宏观日历」
-     就只进了事实层、卡片上根本看不见。6 条正好容得下「资金面 4 + 宏观 2」。 */
-  const cal = pubCalNext(td, { days: 21, limit: 6 });
-  /* v118：宏观三项。null 表示确实没取到 —— 与「取到了但为空」要分开，
-     前者要模型写「数据块里没有」，后者不该出现（macroParse 空序列算失败）。 */
-  const mcBrief = macroFactsForBrief();
-  if (t.kind === "product") {
-    const it = all.find(x => x.id === t.id) || {};
-    const p = DATA.products.find(x => x.id === t.id);
-    const series = p ? navSeries(p) : [];
-    const nav = reportNavFacts(series, { today: td });
-    const watch0 = reportWatch(nav, mk, ses, { cal });
-    /* v136：口径体检 / 一致性 / 观察点证伪线**只在专题模式**装配，研报链路一个字段不加。
-       本期不新增官方万份收益录入（方案决策 3），officialWan 传 null：
-       只做净值序列自身的启发式体检，不拿折算值冒充官方值、不谎称交叉核对。 */
-    const tm = trendMode();
-    const caliber = tm ? trendCaliber(p, { today: td, officialWan: null }) : null;
-    const consistency = tm ? trendConsistency(series, null) : null;
-    /* 情景表只挂在单只这一支（组合层没有单条净值序列，不硬凑）—— 这个相对位置
-       由 tests/app_core.test.mjs 的 v114 断言钉住，所以 scenarios 写在 return 之后不行，
-       改成先装配 out 再补 watch，既保持位置又只算一次。 */
-    const out = {
-      session: ses, kind: "product",
-      name: agg ? "这一只（名称已隐去）" : String(it.name || ""),
-      inst: agg ? "" : String(it.inst || ""),
-      nav, market: mk, cal, live: lvBrief, macro: mcBrief,
-      /* v125：信息面三路（直抓线索 / 资金面 / 检索包）。null = 本机没有这份，渲染端按块内口径写「没有」。 */
-      news: newsFactsForBrief(), funding: fundingFactsForBrief(), search: searchFactsForBrief(),
-      caliber, consistency,
-      scenarios: tm ? trendScenarios(nav, { k: 5 }) : reportScenarios(nav, { k: 5 }),
-      watch: watch0, gaps: briefGaps(lvBrief),
-    };
-    if (tm) out.watch = trendWatcher(caliber, consistency, out.scenarios).concat(watch0);
-    return out;
-  }
-  const rows = reportPortfolioRows(all, { today: td })
-    .map((r, i) => (agg ? Object.assign({}, r, { name: "产品" + (i + 1) }) : r));
-  return {
-    session: ses, kind: "portfolio", rows, market: mk, cal, live: lvBrief, macro: mcBrief,
-    news: newsFactsForBrief(), funding: fundingFactsForBrief(), search: searchFactsForBrief(),
-    watch: reportWatch(null, mk, ses, { rows, today: td, cal }), gaps: briefGaps(lvBrief),
-  };
-}
-/** 装配一次：请求体、指纹、事实层。**不发请求**，所以可以随便调（重绘时也在调）。 */
-function briefPack() {
-  const t = BRIEF.target || { kind: "portfolio" };
-  const facts = briefFacts();
-  const tm = trendMode();
-  const q = {
-    session: facts.session, kind: facts.kind, name: facts.name, inst: facts.inst,
-    nav: facts.nav, rows: facts.rows, market: facts.market, gaps: facts.gaps, live: facts.live,
-    scenarios: facts.scenarios, cal: facts.cal, macro: facts.macro, today: today(),
-    /* v125：信息面三路进数据块（晴雨摘要已并入 facts.market.ai，渲染端自取）。 */
-    news: facts.news, funding: facts.funding, search: facts.search,
-  };
-  /* v136：专题只换「事实块 + 指令」，其余（发送、超时、缓存、降级、免责）全部沿用。
-     trendFactsText 内部复用 reportFactsText，口径段与观察点段是前后加的两段。 */
-  const input = tm
-    ? trendFactsText(Object.assign({}, q, { caliber: facts.caliber, consistency: facts.consistency }))
-    : reportFactsText(q);
-  const built = {
-    v: tm ? 3 : 2, input, instructions: tm ? TREND_INSTRUCTIONS : REPORT_INSTRUCTIONS, chars: input.length,
-    tier: BRIEF.tier, kind: facts.kind, blocks: [], dropped: [], over: false,
-  };
-  /* 指纹带上时点：盘前生成的那一份，到盘后叙述重心已经不对了，应当作废重来。
-     只带 key（preopen/intraday/afterclose/closed），不带具体时刻 —— 否则每过一分钟就「数据已变」。 */
-  /* v117：指纹带上「盘中数据的 15 分钟格子」。
-     不带 —— 10:00 与 13:31 的盘中价完全不同，却会被判成「数据没变」，
-     用户点第二次只看到一句「直接用上一份」，而卡片胶囊已经跳到新时点，自相矛盾。
-     带精确分钟又会每 60 秒就「数据已变」，那是另一种烦。15 分钟是这两者之间的取舍。 */
-  const lvSlot = facts.live ? Math.floor((Number(LIVE && LIVE.at) || 0) / (15 * 60 * 1000)) : 0;
-  const fp = briefFingerprint({
-    target: t, items: briefItems(),
-    marketAsOf: (MARKET && MARKET.weather && MARKET.weather.asOf) || "",
-    /* v125：信息面三路的时点进指纹 —— 线索/资金面/检索包任何一个变了，
-       「数据没变就别再花一次钱」的判据就必须判变，否则会拿旧信息面写新研判。 */
-    newsAsOf: (NEWS && NEWS.asOf) || "",
-    fundingAsOf: (NEWS && NEWS.funding && NEWS.funding.asOf) || "",
-    ayAt: (AY_PACK && AY_PACK.asOf) || "",
-    tier: BRIEF.tier,
-    /* v136：提示词版本进指纹 —— 专题与研报是两套契约，改了指令不能让用户看到旧结论。 */
-    ver: (tm ? TREND_PROMPT_VER : REPORT_PROMPT_VER) + "|" + facts.session.key + (facts.live ? "|L" + lvSlot : ""),
-  });
-  return { built, fp, facts };
-}
-/** 指纹一样的第二份不发 —— 省的不只是钱，还有「同一个东西看两遍」的困惑。 */
-function briefFpNow() {
-  try { return briefPack().fp; } catch (e) { return ""; }
-}
-function briefTimeText(at) {
-  const t = Number(at);
-  if (!t) return "时间不明";
-  const d = new Date(t);
-  const p = n => String(n).padStart(2, "0");
-  return `${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
-}
-
-/**
- * 发起一次研判。
- * @param {boolean} [force] true = 忽略「数据没变」这一条，照样重发（按钮上写明了另计一次）
- */
-let _briefPrep = false;                 /* 预取盘中行情的重入锁：await 期间 phase 还没变 running */
-async function briefRun(force) {
-  const b = llmBridge();
-  if (!b) return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4400);
-  if (BRIEF.phase === "running") return toast("这一份还在生成，等它落定（不要连点，连点就是连花）", 3600);
-  if (_briefPrep) return toast("正在取盘中行情，稍等一下", 2200);
-  llmReadCfg();
-  if (!LLM.hasKey || !(LLM.cfg && LLM.cfg.baseUrl)) {
-    return toast("先在「模型接入」里配好端点与密钥，研判走的是同一条路", 4400);
-  }
-  if (BRIEF.runs >= BRIEF_MAX_RUNS) {
-    return toast("这一屏已经研判 " + BRIEF_MAX_RUNS + " 次，到数就停 —— 每一份都是一次计费。刷新页面可重新计数。", 6400);
-  }
-  /* 装配失败必须说出来：v108 首版这里没有兜底，briefPack 一旦抛异常，
-     点按钮就是「什么都不发生」—— 一发请求都没出去，屏上也没有一句话，
-     用户只能猜是不是没点到。这类静默中断比报错难查得多。 */
-  /* v117：研判要盘中数据。发之前先拉一次此刻层，**2.5 秒封顶** —— 拉到了就是最新价，
-     拉不到就按没有处理（事实层整段不写），绝不为了「有数据」把研判拖成 11 秒。
-     只有手里这份超过 TTL 才拉：一分钟内刚点过「更新此刻」的，直接复用。
-     v118：宏观一起拉，**并行**而不是接在后面 —— 串行会让总等待变成 2.5 + 1.5 = 4 秒，
-     而且给此刻层的请求多留了 1.5 秒去「晚到」，反而让指纹在两次点击之间变得不稳。
-     两路并行，总封顶仍是 2.5 秒。 */
-  const needLive = !LIVE || Date.now() - (LIVE_ST.at || 0) > LIVE_TTL;
-  const needMacro = !MACRO || Date.now() - (MACRO_ST.at || 0) > MACRO_TTL;
-  /* v119：日 K 也一起拉，三路并行。★ 也必须并行 —— v118 把宏观接在 live 后面串行，
-     多出的 1.5 秒让 live 请求「晚到」，两次点击之间的指纹当场就不稳了。
-     histRefresh 自己判 15 分钟 TTL，所以这里不用先算 needHist。 */
-  const needHist = !HIST || Date.now() - (HIST_ST.at || 0) > HIST_TTL;
-  if (needLive || needMacro || needHist) {
-    _briefPrep = true;
-    if (needLive) toast("先取一次盘中行情（最多 2.5 秒）", 2000);
-    try {
-      await Promise.race([
-        Promise.all([
-          needLive ? liveRefresh({ silent: true }) : null,
-          needMacro ? macroRefresh({ silent: true }) : null,
-          needHist ? histRefresh({ silent: true }) : null,
-        ]),
-        new Promise(r => setTimeout(r, 2500)),
-      ]);
-    } catch (e) { /* 取不到就取不到，下面按没有处理 */ }
-    finally { _briefPrep = false; }
-  }
-  let pack;
-  try { pack = briefPack(); }
-  catch (e) {
-    BRIEF.phase = "error";
-    BRIEF.err = "装配数据失败：" + e + " —— 不是端点的问题，是本地有一条数据读不出来";
-    briefRepaint();
-    return;
-  }
-  if (!force && BRIEF.fp && BRIEF.fp === pack.fp && (BRIEF.res || BRIEF.raw)) {
-    BRIEF.stale = "";
-    briefRepaint();
-    return toast("数据没变，直接用上一份（没有再发请求）", 3200);
-  }
-  BRIEF.phase = "running";
-  BRIEF.id = "b" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  /* v140 P2-B：研判这一发也登记回投（回研判层）。它走 briefRepaint（br[id]→brief），
-     这里登记是为了让 llmRepaint 在「答回来但 host 被切走」时也有正确去处。 */
-  llmAskFrom("brief", renderBriefSheet);
-  BRIEF.buf = null; BRIEF.err = ""; BRIEF.raw = ""; BRIEF.res = null; BRIEF.dropped = null;
-  BRIEF.grounding = null;
-  BRIEF.shape = ""; BRIEF.audit = null;
-  BRIEF.chars = pack.built.chars; BRIEF.fp = pack.fp; BRIEF.at = 0; BRIEF.stale = "";
-  BRIEF.ms = 0; BRIEF.t0 = Date.now();
-  BRIEF.runs++;
-  BRIEF.timer = setTimeout(() => {
-    if (BRIEF.phase !== "running") return;
-    BRIEF.ms = BRIEF.t0 ? Date.now() - BRIEF.t0 : 0;
-    BRIEF.phase = "error";
-    BRIEF.err = "等满 " + Math.round(llmEffTimeoutMs() / 1000) + " 秒没回（这一发可能已经计费）";
-    BRIEF.buf = null; BRIEF.id = "";
-    inflightClear("brief");
-    briefRepaint();
-  }, llmEffTimeoutMs());
-  try {
-    /* 先记账再发：反过来的话，真机上文档恰好在 ask 返回之前被回收，这一发就永远认不回来了。 */
-    inflightWrite("brief", { id: BRIEF.id, t0: BRIEF.t0, target: BRIEF.target,
-      tier: BRIEF.tier, chars: BRIEF.chars, fp: BRIEF.fp });
-    b.ask(BRIEF.id, JSON.stringify(llmReq({ input: pack.built.input, instructions: pack.built.instructions })));
-  } catch (e) {
-    clearTimeout(BRIEF.timer); BRIEF.timer = 0;
-    BRIEF.phase = "error"; BRIEF.id = ""; BRIEF.err = "桥调用失败：" + e;
-    inflightClear("brief");
-  }
-  briefRepaint();
-}
-/** 取消：与追问同一条口径 —— 这是「不再等」，不是「撤回」，可能已经计费。
-    ★ v115 起这是**唯一**能让研判停下来的人手入口：切页面、关弹层、换宿主都不再取消。
-      想打断只有这颗按钮（以及超时兜底）。 */
-function briefCancel() {
-  if (BRIEF.phase !== "running") return toast("这一份已经落定了，没有要取消的东西", 3000);
-  const id = BRIEF.id, b = llmBridge();
-  if (BRIEF.timer) { clearTimeout(BRIEF.timer); BRIEF.timer = 0; }
-  BRIEF.id = ""; BRIEF.phase = "idle"; BRIEF.buf = null;
-  inflightClear("brief");
-  if (b && b.cancel) { try { b.cancel(id); } catch (e) { /* 原生没接上也只是继续断开连接 */ } }
-  briefRepaint();
-  toast("已取消这一份（不再等它，但那一发可能已经计费）", 4200);
-}
-/**
- * 页面重新起来时，把「还在路上」的那一发接回来（v115）。
- *
- * 没有它，WebView 一旦重载（系统回收、history 回退落到初始条目），
- * 原生那边的答案回来时本机已经没有这把 id，`llmRoute` 找不到人就丢掉 ——
- * 而用户花了钱、等了十几秒，屏幕上什么都没有。这不是「打断」，是「失联」。
- *
- * 只做两件事：接回 id 与出发时刻、按**剩余**时间重设超时。
- * 不重发、不补算、不假装它已经完成 —— 三种都属于替用户做决定。
- * @returns {boolean} 是否接回了一条还在路上的
- */
-function briefInflightAdopt() {
-  const rec = inflightRead().brief;
-  if (!rec || !rec.id || !rec.t0) return false;
-  const t0 = Number(rec.t0);
-  const age = Date.now() - t0;
-  /* 已经超过上限的那一发不必接：接回来也只能立刻判超时，反而把「上一份结论」顶掉。 */
-  if (!(age >= 0) || age >= llmEffTimeoutMs()) { inflightClear("brief"); return false; }
-  /* v140 P2-C：重载后 activeKey 默认 all，先按在飞记录切到它自己的槽，
-     再恢复运行级字段（id/t0 单例）。否则一份单只产品的在飞研判会被画到组合槽上。 */
-  const recTarget = rec.target && rec.target.kind ? rec.target : { kind: "portfolio" };
-  BRIEF.activeKey = briefKey(recTarget);
-  BRIEF.target = recTarget;
-  BRIEF.tier = rec.tier === BRIEF_TIER_AGG ? BRIEF_TIER_AGG : BRIEF_TIER_DETAIL;
-  BRIEF.chars = Number(rec.chars) || 0;
-  BRIEF.fp = String(rec.fp || "");
-  BRIEF.id = String(rec.id);
-  BRIEF.t0 = t0;
-  BRIEF.phase = "running";
-  BRIEF.buf = null;
-  BRIEF.timer = setTimeout(() => {
-    if (BRIEF.phase !== "running") return;
-    BRIEF.ms = BRIEF.t0 ? Date.now() - BRIEF.t0 : 0;
-    BRIEF.phase = "error";
-    BRIEF.err = "等满 " + Math.round(llmEffTimeoutMs() / 1000) + " 秒没回（这一发可能已经计费）"
-      + " —— 这一发是在页面刷新前发出的，超时从那时算起";
-    BRIEF.buf = null; BRIEF.id = "";
-    inflightClear("brief");
-    briefRepaint();
-  }, Math.max(1000, llmEffTimeoutMs() - age));
-  return true;
-}
 /** 追问那一侧的同一件事。差别只有一个：重载后上文已经没了，所以把问题本身存下来，
     答回来时至少能对上「这句回答的是哪个问题」。 */
 function llmInflightAdopt() {
@@ -8399,252 +7544,11 @@ function llmInflightAdopt() {
   LLM.timer = setTimeout(() => llmTimeout(LLM.id), Math.max(1000, llmEffTimeoutMs() - age));
   return true;
 }
-/** 只重绘研判这一层。刻意不复用 llmRepaint：那一支在 host 被换成 market 时会把
-    债市弹层画出来，而研判的回传迟到时不该顺手改别的宿主。 */
-function briefRepaint() {
-  if (LLM.host === "brief" && sheetOpen()) { renderBriefSheet(); return; }
-  /* 弹层已经关了 / 人在别的页面：结论回来时提醒一句，但**绝不把窗口弹回来**。
-     不提醒的话，用户只能靠自己再点开才发现 —— 在他的感受里那十几秒就是「被打断了」。 */
-  if (BRIEF.phase === "done") toast(trendMode()
-    ? "走势分析生成好了 — 回「产品详情 → 走势分析」就能看"
-    : "研判生成好了 — 回「持仓分析 → AI 研判」就能看", 3800);
-}
-function briefChunk(seq, total, text) {
-  if (BRIEF.phase !== "running") return;
-  const r = llmChunkFeed(BRIEF.buf, Number(seq), Number(total), String(text == null ? "" : text));
-  BRIEF.buf = r.st;
-  if (r.error) {
-    BRIEF.phase = "error"; BRIEF.err = "分块组装失败：" + r.error; BRIEF.buf = null; BRIEF.id = "";
-    inflightClear("brief");
-    briefRepaint();
-  }
-}
-/** 研判回来的那一段：先认元信息，再抠 JSON，再逐条校验。三级降级就在这里落地。 */
-/** 深度推理模型（星火 X2.6 / o1 这一类）把过程放 reasoning_content，content 要等思考完才有。
-    content 空着时把它读出来当「原文」——调用方必须标明这是思考、不是结论。 */
-function briefReasoningText(env) {
-  try {
-    const ch = env && Array.isArray(env.choices) ? env.choices[0] : null;
-    const m = (ch && ch.message) || {};
-    const r = typeof m.reasoning_content === "string" ? m.reasoning_content
-      : (typeof m.reasoning === "string" ? m.reasoning : "");
-    return r.trim();
-  } catch (e) { return ""; }
-}
-/**
- * 把原生的错误原话翻译成「能指路的一句话」。
- * 原生侧把读超时只叫 "timeout"（老壳只有这一个词），屏上照登就等于什么都没说：
- * 用户能做的只有再点一次，然后同样超时。
- * ★ 研判是本机数据 + 本机模型，不需要联网。端点默认带着联网检索工具（设置里那个勾），
- *   v109 的输出契约又要求 url + 发布日期 —— 模型为了凑出处去搜，90 秒读超时就是这么花掉的。
- *   所以超时这一档必须把「关掉检索再试」说到脸上，而不是让用户猜。
- */
-function briefErrText(text, ms) {
-  const s = String(text || "");
-  if (!/timeout|timed\s*out|没等到响应|超时/i.test(s)) return s;
-  const secs = ms ? Math.max(1, Math.round(ms / 1000)) : 90;
-  return "等满 " + secs + " 秒没回（原生读超时；这一发可能已经计费）。"
-    + "研判只用本机数据，不需要联网 —— 点下面那个「关掉联网检索再发一次」就行"
-    + "（等价于到「设置 → 模型接入」取消勾选「要求端点做联网检索」）。原生原话：" + s;
-}
-function briefDone(metaJson) {
-  if (BRIEF.timer) { clearTimeout(BRIEF.timer); BRIEF.timer = 0; }
-  if (BRIEF.phase !== "running") return;      /* 已经按超时/取消落定：迟到的答案不翻案 */
-  BRIEF.ms = BRIEF.t0 ? Date.now() - BRIEF.t0 : 0;
-  const rd = llmMetaOf(metaJson);
-  const meta = rd.meta;
-  /* 正文正常走分块（LlmBridge.succeed 先发若干 __llmChunk 再发 __llmDone）。
-     这里多留一条退路：万一某个壳版本把短响应一次性塞进 meta.body，也别把它当空响应。 */
-  const metaBody = /** @type {any} */ (meta);
-  const raw = BRIEF.buf ? llmChunkJoin(BRIEF.buf)
-    : (metaBody && typeof metaBody.body === "string" ? metaBody.body : "");
-  BRIEF.buf = null; BRIEF.id = "";
-  inflightClear("brief");     /* 落定了（成 / 败 / 降级都算），这一发不再「在路上」 */
-  if (!meta || !meta.ok) {
-    BRIEF.phase = "error";
-    BRIEF.err = briefErrText(llmMetaErr(meta, rd.why, raw.length), BRIEF.ms);
-    if (meta && meta.status) BRIEF.err += "（HTTP " + meta.status + "）";
-    briefRepaint(); return;
-  }
-  /* ★ 先拆壳，再解析结构 —— v108 首版就是漏了这一步，点「生成研判」后什么都不出。
-     壳回传的是**整个 HTTP 响应体**（LlmBridge 的 succeed() 里 readAll 原样切块），
-     正文在 choices[0].message.content 或 output[] 里，不是 body 本身。
-     直接 extractJson(body) 时，找到的第一个 JSON 对象就是外壳自己，
-     verdict 永远不存在 —— 界面于是停在「生成中…」不动。
-     拆壳这里复用追问那条路的 llmParse，两种请求的读法从此只有一处。 */
-  let env = null;
-  try { env = JSON.parse(raw); } catch (e) { env = null; }
-  const res = env ? llmParse(env) : null;
-  let text = "", note = "";
-  if (!env) {
-    /* body 根本不是 JSON：有些网关（或直连别的厂商）就把正文原样回过来，没有外壳。
-       这一档不许当成错误 —— 它只是没有壳，正文可能就在里面。 */
-    text = String(raw || "").trim();
-  } else if (res && res.ok) {
-    text = res.text;
-  } else if (res && res.error) {
-    /* 业务错误码 / 认不出的形状：把端点自己的原话报出来，「没反应」是最坏的文案 */
-    BRIEF.phase = "error";
-    BRIEF.err = res.error + (meta && meta.status ? "（HTTP " + meta.status + "）" : "");
-    briefRepaint(); return;
-  } else {
-    /* 壳认出来了却没有正文：深度推理模型（这一档模型都会）把内容放在
-       reasoning_content 里、content 还空着。只把思考当原文摆出来并写明，
-       绝不拿思考过程冒充结论 —— 那是把「还没想完」说成「结论如此」。 */
-    text = briefReasoningText(env);
-    if (!text) {
-      BRIEF.phase = "error";
-      BRIEF.err = "响应认出来了，但里面没有正文"
-        + (meta && meta.status ? "（HTTP " + meta.status + "）" : "")
-        + " —— 模型可能只回了思考过程，或输出被截断";
-      briefRepaint(); return;
-    }
-    note = "【模型只回了思考过程，没有落到正文（可能仍在思考或被截断）】\n";
-  }
-  if (!text) {
-    BRIEF.phase = "error";
-    BRIEF.err = "端点回了空响应"
-      + (meta && meta.status ? "（HTTP " + meta.status + "）" : "");
-    briefRepaint(); return;
-  }
-  text = note + text;
-  /* v124：联网判据跟着这一份落定 —— 两条成功路径（研报体 / brief-2 JSON）共用。
-     放在 res 读取之后、两条分支之前，缓存与界面拿到的口径一致。 */
-  BRIEF.grounding = (res && res.ok)
-    ? { grounded: !!res.grounded, queries: Array.isArray(res.queries) ? res.queries : [] }
-    : null;
-  /* ① 先按 report-1 解析（纯文本 + ## 分段）。这是 v112 的正式格式：
-     坏一段只丢一段，不会像 JSON 那样坏一个逗号整份作废。 */
-  const pr = parseReport(text);
-  if (pr.ok) {
-    const tm = trendMode();
-    /* v136：专题沿用同一个 parseReport（头部三行 + `##` 分段，五段正好落在
-       REPORT_MAX_PARAS 内），但 shape / promptVer 要标成专题 —— 缓存恢复时
-       不会把专题结论当成普通研报，也便于事后辨认这一份用的是哪套契约。 */
-    if (tm) pr.report.promptVer = TREND_PROMPT_VER;
-    BRIEF.phase = "done"; BRIEF.shape = tm ? "trend" : "report";
-    BRIEF.res = pr.report; BRIEF.raw = ""; BRIEF.at = Date.now();
-    BRIEF.dropped = pr.dropped || null;
-    BRIEF.audit = reportNumberAudit(reportPlainText(pr.report), briefAuditValues());
-    briefCachePut({ fp: BRIEF.fp, at: BRIEF.at, tier: BRIEF.tier, shape: tm ? "trend" : "report", res: pr.report,
-      raw: "", chars: BRIEF.chars, dropped: BRIEF.dropped, ms: BRIEF.ms, audit: BRIEF.audit,
-      grounding: BRIEF.grounding });
-    briefPushTurn(pr.report);
-    briefRepaint(); return;
-  }
-  /* ② 老格式（brief-2 的 JSON）：模型可能按旧习惯回，缓存里也可能还有旧的一份。
-     处理这一档不是为了好看，是为了「发版当天不会有一次点击直接报错」。 */
-  const obj = extractJson(text);
-  if (obj) {
-    const nr = normBrief(obj);
-    if (!nr.ok) {
-      BRIEF.phase = "error";
-      BRIEF.err = String(nr.why || "模型输出没能通过校验");
-      briefRepaint(); return;
-    }
-    BRIEF.phase = "done"; BRIEF.shape = "brief";
-    BRIEF.res = nr.brief; BRIEF.raw = ""; BRIEF.at = Date.now();
-    BRIEF.dropped = nr.dropped || null; BRIEF.audit = null;
-    briefCachePut({ fp: BRIEF.fp, at: BRIEF.at, tier: BRIEF.tier, shape: "brief", res: nr.brief,
-      raw: "", chars: BRIEF.chars, dropped: nr.dropped || null, ms: BRIEF.ms, audit: null,
-      grounding: BRIEF.grounding });
-    briefPushTurn(nr.brief);
-    briefRepaint(); return;
-  }
-  /* ③ 两种格式都不是：原文照登，标明未结构化。
-     ★ 这里把 parseReport 的失败原因带上 —— 它比「没找到 JSON」更能指路
-       （「回复里没有可用的正文段」说明模型只写了表头，那是能改的事）。 */
-  BRIEF.phase = "done"; BRIEF.shape = ""; BRIEF.res = null; BRIEF.raw = text; BRIEF.at = Date.now();
-  BRIEF.audit = null; BRIEF.grounding = null;
-  briefCachePut({ fp: BRIEF.fp, at: BRIEF.at, tier: BRIEF.tier, shape: "", res: null, raw: text,
-    chars: BRIEF.chars, dropped: null, ms: BRIEF.ms, audit: null, grounding: null });
-  briefRepaint();
-}
-
-/** 研报正文的纯文本（给数字审计用）：小标题也进去，标题里同样可能有数。 */
-function reportPlainText(rep) {
-  const r = rep || {};
-  return (Array.isArray(r.paras) ? r.paras : []).map(p => String(p.h || "") + " " + String(p.body || "")).join("\n");
-}
-/** 审计用的「事实集」：这一期屏幕上出现过的每一个数。 */
-function briefAuditValues() {
-  const v = [];
-  const push = x => { const n = Number(x); if (isFinite(n)) v.push(n); };
-  let f = null;
-  try { f = briefPack().facts; } catch (e) { return v; }
-  if (f.nav && f.nav.ok) {
-    const nv = f.nav;
-    for (const t of nv.tail) { push(t.value); push(t.bp); }
-    push(nv.last.value); push(nv.lastBp);
-    push(nv.peak.value); push(nv.gapBp); push(nv.dd.pct);
-    if (nv.shock) { push(nv.shock.bp); push(nv.shock.sigma); push(nv.shock.backBp); push(nv.shock.ratio * 100); }
-    push(nv.sigmaBp); push(nv.normalBp); push(nv.fastBp);
-    push(nv.etaNormal); push(nv.etaFast); push(nv.n);
-  }
-  if (Array.isArray(f.rows)) for (const r of f.rows) { push(r.nav); push(r.d30); push(r.dd); push(r.gapBp); push(r.w); push(r.lag); }
-  /* v114：三档情景的数也要进白名单 —— 模型引用「按常态 5 个点累计 +5.7bp」是合法的，
-     不放进集合就会被判成编造，那是误报。 */
-  if (f.scenarios && f.scenarios.ok) {
-    for (const r of f.scenarios.rows) { push(r.perBp); push(r.cumBp); push(r.nav); push(r.pct); }
-    push(f.scenarios.k);
-  }
-  if (f.market && f.market.ok) {
-    for (const r of f.market.rows) { push(r.y); push(r.bp1); push(r.bp5); push(r.bp20); }
-    for (const r of f.market.small) push(r.bp1);
-    for (const r of f.market.aaa) { push(r.y); push(r.bp1); }
-  }
-  /* v117：盘中参考价的数也要进白名单。不收就会把「10Y 1.5983%」判成编造 ——
-     那是误报，而且是最伤信任的一种：模型明明照着数据块抄的。 */
-  if (f.live && Array.isArray(f.live.nums)) for (const n of f.live.nums) push(n);
-  /* v118：中票利差与宏观值。同一类误报：模型照抄「AAA 1年 28.2bp」「CPI 0.7」，
-     不在集合里就会被判成编造。利差把两端收益率也收进来 —— 模型可能写成
-     「1.45% 减 1.1683%」，那是它算得对，不该拦。 */
-  if (f.market && f.market.ok && Array.isArray(f.market.spreads)) {
-    for (const s of f.market.spreads) { push(s.spread); push(s.chg); push(s.creditYield); push(s.govtYield); }
-  }
-  if (f.macro && Array.isArray(f.macro.items)) for (const it of f.macro.items) push(it.val);
-  /* v125：资金面定盘值 —— 模型照抄「FDR001 1.32%」是合法引用，不收就是误报。 */
-  if (f.funding && f.funding.ok && Array.isArray(f.funding.rows)) for (const r of f.funding.rows) push(r.value);
-  if (f.funding && f.funding.ok && f.funding.frText) {
-    for (const m of String(f.funding.frText).matchAll(/[−\-+]?\d+(?:\.\d+)?/g)) push(m[0]);
-  }
-  /* v125：信息面与检索线索标题里的数字也进白名单。线索标题本来就带任意数字
-     （「10Y 上行 1.7bp」），模型照抄标题是合法的 —— audit 拦的是编造，不是抄写；
-     这边放宽，换来的是少一整类「明明照抄却被判编造」的误报。日期/时刻形态先抠掉
-     （与 reportNumberAudit 同款规则），期限标签（10Y 的 10）不算数。 */
-  const titleNums = arr => {
-    for (const it of (arr || [])) {
-      const s = String((it && it.title) || "")
-        .replace(/\d{4}-\d{2}-\d{2}|\d{1,2}-\d{1,2}/g, " ")
-        .replace(/\d{1,2}:\d{2}(?::\d{2})?/g, " ")
-        .replace(/\d+(?:\.\d+)?\s*(?:年|月|日)/g, " ");
-      for (const m of s.matchAll(/[−\-+]?\d+(?:\.\d+)?/g)) push(m[0]);
-    }
-  };
-  if (f.news && f.news.ok) titleNums(f.news.items);
-  if (f.search && f.search.ok) titleNums(f.search.items);
-  /* v136：专题新增的口径倍数、观察阈值、证伪线净值全部进白名单 —— 模型照抄这些数
-     若被判「编造」，是最伤信任的一类误报。编造出来的 99.9 依然不在集合里。 */
-  if (trendMode()) for (const n of trendAuditValues(f)) push(n);
-  return v;
-}
-/** 把这一份塞进追问的上文：追问时模型能看见自己刚才说了什么。
-    它占一轮额度（确实计了一次费），LLM.turns 的长度就是 already-used 的口径。
-    ★ a 存的是**摘要**不是原文：llmHistoryHtml 会把 a 原样画在屏幕上。 */
-function briefPushTurn(x) {
-  LLM.turns.push({
-    q: "（上一轮是「" + briefTargetLabel() + "」的研报请求）",
-    a: BRIEF.shape === "report" ? reportSummaryText(x) : briefSummaryText(x),
-    briefRound: true,
-    err: "", sources: [], dropped: [], shape: "", usage: { input: 0, output: 0 },
-  });
-}
-/** 回传分流：两套状态各一个 id。认不出来的一律丢 —— 迟到的不许串到下一轮。 */
+/** 回传分流：只认追问自己的 id。认不出来的一律丢 —— 迟到的不许串到下一轮。 */
 function llmRoute(id) {
   const s = id == null ? "" : String(id);
   if (!s) return "";
   if (LLM.id && s === LLM.id) return "llm";
-  if (BRIEF.id && s === BRIEF.id) return "brief";
   return "";
 }
 /* ---------- 内联事件桥 ----------
@@ -8652,14 +7556,7 @@ function llmRoute(id) {
    的内联 onclick/oninput 仍按全局查找。这里显式把入口挂回 window。
    ⚠️ 新增内联 handler 时必须同步加进这个清单 ——
    tests/handlers.test.mjs 会扫描 index.html / app.js 里的内联调用做双向校验。 */
-/* v108：AI 研判的 5 个内联入口（组合 / 单只 + 生成 / 取消 / 换档）。
-   openBrief 本身不进清单：它只被这两个入口调用、没有内联引用，
-   而 handlers.test.mjs 会把「清单里有、内联里没有」当错误报出来。
-   ⚠️ 这段注释必须留在 Object.assign 之外：清单的解析按逗号切分，
-   写在花括号里会把整段注释当成一个名字。 */
 Object.assign(window, {
-  openBriefPortfolio, openBriefProduct, openBriefTrend, briefRun, briefCancel, briefTierSet, briefSwitchMode,
-  briefSearchOff, briefSearchOffRetry, trendInfoRefresh,
   addNav, aixhubCheckNow, aixhubLoginFlow, aixhubLogout, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
   exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, marketCopyAi, marketCopyTable, marketRefreshAll, newsChannelSet, newsRefresh, anysearchRun, anysearchSetKey, anysearchClearKey, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openDisc, openLinkAdd, openLlm, openMarket, openMonthly,
@@ -8676,7 +7573,7 @@ Object.assign(window, {
   /* v115：页面如果是在一发请求「还在路上」的时候被重载的（系统回收、历史回退），
      那一发的 id 只存在本机这条记录里。不接回来的话，答案回来时 llmRoute 找不到人，
      用户花了钱、等了十几秒，屏幕上什么都没有。 */
-  briefInflightAdopt(); llmInflightAdopt();
+  llmInflightAdopt();
   applyCalendarConfig();   /* 先合并云端日历（settings.tradeCal），再渲染任何日期 */
   loadNotify();
   /* 启动即做一次数据迁移：销售代码→产品代码、重复产品合并 */
