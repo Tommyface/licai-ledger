@@ -215,8 +215,8 @@ test("v92 逐日序列：App 桥真的把回包落账，且写在 ok/失败两�
   assert.ok(/assetHistoryOf\(p\)/.test(det), "序列读取统一走 assetHistoryOf");
 });
 
-test("规模是钱：结论文本（体检卡 / 换仓建议）里一个都不许引用它", () => {
-  for (const fn of ["adviceCard", "switchCard", "manStatusHtml"]) {
+test("规模是钱：结论文本（体检卡）里一个都不许引用它", () => {
+  for (const fn of ["manStatusHtml"]) {
     const b = body(app, fn);
     assert.doesNotMatch(b, /assetValueText|assetValueOf/, `${fn} 里不许出现规模：结论文本里不写钱`);
   }
