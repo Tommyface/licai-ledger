@@ -21,6 +21,8 @@ import { navSeries, latestNav, navOnOrBefore, navHit } from "../js/domain/nav.js
 import { sharesOn, hasAnyTrade, computePosition } from "../js/domain/position.js";
 import { ocrNavLines } from "../js/domain/ocr.js";
 import { BOARD_COLS, BOARD_LEAN } from "../js/domain/board.js";
+/* B9：源码门禁统一走适配层，函数搬进 js/ui 后断言读的是新家，匹配式不变。 */
+import { sourceOf, sourceForFn, fnBody, shownSpans, uiFiles, webUiSource, exists } from "./support/web-source.mjs";
 
 const today = fmtDate(new Date());
 const plusDays = n => fmtDate(new Date(Date.now() + n * 86400000));
@@ -290,32 +292,11 @@ test("ORG_ALIAS：前端这张表必须与云端逐字同序", async () => {
    隐藏金额是给用户当别人面打开 App 用的，漏遮一处就不是不好看而是事故；
    而漏遮只在 hideAmount=true 时看得见，人肉回归基本抓不住。
    口径：金额文本一律 shown()，涨跌色一律 tone()，两个 helper 是唯一出口。 */
-const APP_SRC = await (async () => {
-  const fs = await import("node:fs");
-  return fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
-})();
-/* 从函数名切出函数体（到下一个顶层 \nfunction 为止；本仓的渲染函数都是顶层声明） */
-function fnBody(name) {
-  const i = APP_SRC.indexOf(`function ${name}(`);
-  assert.ok(i > 0, `app.js 里找不到 ${name}()`);
-  const j = APP_SRC.indexOf("\nfunction ", i + 1);
-  return APP_SRC.slice(i, j < 0 ? APP_SRC.length : j);
-}
-/* shown( 的覆盖区间：括号配对算出来的，比"前一个 token 是 shown"可靠 ——
-   shown(isMoney ? signMoney(v) : ...) 这种三元参数、shown((Number(x)||0).toFixed(2))
-   这种嵌套括号，用正则前窥都会看漏。 */
-function shownSpans(src) {
-  const spans = [];
-  for (let i = src.indexOf("shown("); i >= 0; i = src.indexOf("shown(", i + 1)) {
-    let depth = 0;
-    for (let j = i + 5; j < src.length; j++) {
-      if (src[j] === "(") depth++;
-      else if (src[j] === ")") { depth--; if (depth === 0) { spans.push([i, j]); break; } }
-    }
-  }
-  return spans;
-}
-const SPANS = shownSpans(APP_SRC);
+const APP_SRC = sourceOf("app");
+/* B9：隐藏金额是全局扫描，渲染层搬到 js/ui 后扫描面要跟着扩过去。
+   fnBody/shownSpans 由适配层统一提供：前者按归属表读文件，后者算法逐字不变。 */
+const WEB_SRC = webUiSource();
+const SPANS = shownSpans(WEB_SRC);
 const inSpan = (idx, offset = 0) => SPANS.some(([a, b]) => idx + offset > a && idx + offset < b);
 /* v55 资产月报：报告是全新的一整屏个人数字（月收益、构成、期初期末），
    以前「隐藏」管不到的地方现在全都露在一张弹层里，所以两个函数都要进门禁。 */
@@ -326,7 +307,7 @@ const TONE_FN = ["renderHome", "setStat", "renderCal", "pendingHtml", "closedHtm
 const MASK_FN = [...TONE_FN, "renderProdDetail"];   /* renderMonthly / monthlyHintText 已随 TONE_FN 进入 */
 
 test("隐藏：app.js 里不许再手写「隐藏时输出星号」的三元式", () => {
-  const hits = APP_SRC.match(/hideAmount\s*\?\s*["'`]\*{2,}["'`]/g) || [];
+  const hits = WEB_SRC.match(/hideAmount\s*\?\s*["'`]\*{2,}["'`]/g) || [];
   assert.deepEqual(hits, [],
     `手写遮蔽绕过了 shown()：${hits.join(", ")}\n请改成 shown(文本) / tone(数值)`);
 });
@@ -335,12 +316,12 @@ test("隐藏：所有 money() / signMoney() 调用都在 shown() 括号内", () 
   /* 例外只有一条：录入交易时的实时试算。用户正在填份额/金额，遮了就没法录。
      要扩大例外必须改这条测试，逼人来想一次「这里该不该遮」。 */
   const ALLOW = ["tAmountShow"];
-  const lines = APP_SRC.split("\n");
+  const lines = WEB_SRC.split("\n");
   const bad = [];
   const re = /\b(money|signMoney)\s*\(/g;
   let m;
-  while ((m = re.exec(APP_SRC))) {
-    const ln = APP_SRC.slice(0, m.index).split("\n").length - 1;
+  while ((m = re.exec(WEB_SRC))) {
+    const ln = WEB_SRC.slice(0, m.index).split("\n").length - 1;
     if (ALLOW.some(k => lines[ln].includes(k))) continue;
     if (!inSpan(m.index)) bad.push(`${ln + 1}: ${lines[ln].trim().slice(0, 80)}`);
   }
@@ -358,7 +339,7 @@ test("隐藏：渲染函数不许用裸 cls()，份额不许裸 toFixed(2)", () 
   }
   for (const n of MASK_FN) {
     const b = fnBody(n);
-    const off = APP_SRC.indexOf(b);
+    const off = sourceForFn(n).indexOf(b);
     const leak = [];
     const re = /\.toFixed\(2\)/g;
     let m;
@@ -765,8 +746,9 @@ test("弹层：返回手势能关掉二级页面（压一条历史哨兵）", ()
   assert.ok(/if \(!sheetSentinel\) return/.test(close), "没压上哨兵就不许退历史，否则整页被退走");
   assert.ok(/sheetSentinel = 0; sheetPopPending = true;\s*\n\s*history\.back\(\)/.test(close),
     "closeSheet 要把那条哨兵退掉，否则历史里留一条空记录，返回键会「按一下没反应」");
-  assert.ok(/addEventListener\("popstate"/.test(APP_SRC), "没有 popstate：返回手势关不掉弹层");
-  const pop = APP_SRC.slice(APP_SRC.indexOf('addEventListener("popstate"'));
+  const SHEET_SRC = sourceOf("sheet");
+  assert.ok(/addEventListener\("popstate"/.test(SHEET_SRC), "没有 popstate：返回手势关不掉弹层");
+  const pop = SHEET_SRC.slice(SHEET_SRC.indexOf('addEventListener("popstate"'));
   assert.ok(/sheetPopPending = false/.test(pop),
     "popstate 要认出「是 closeSheet 自己退的」，否则点 ✕ 会被当成用户按了返回二次处理");
   assert.ok(!/history\.back\(\)/.test(pop.slice(0, 700)),
@@ -1392,6 +1374,7 @@ test("v77 页面每一个 JS 都要能被 node 解析（解析不了的发出去
   const files = ["app.js", "sw.js"]
     .concat(readdirSync(new URL("../js/core/", import.meta.url)).sort().map(f => "js/core/" + f))
     .concat(readdirSync(new URL("../js/domain/", import.meta.url)).sort().map(f => "js/domain/" + f))
+    .concat(exists("js/ui") ? readdirSync(new URL("../js/ui/", import.meta.url)).sort().map(f => "js/ui/" + f) : [])
     .filter(f => f.endsWith(".js"));
   assert.ok(files.includes("app.js") && files.length >= 20, "清单本身就是空的：" + files.length);
   const bad = [];
@@ -1408,7 +1391,8 @@ test("v77 npm run check 里必须有语法这一步（漏一次就白屏一次�
   assert.ok(/bash scripts\/check-syntax\.sh/.test(pkg.scripts.check),
     "check 脚本没跑 scripts/check-syntax.sh：CI 的 node --check 又没有本地对应物");
   const sh = readFileSync(new URL("../scripts/check-syntax.sh", import.meta.url), "utf8");
-  assert.ok(sh.includes("app.js") && sh.includes("js/core/*.js") && sh.includes("js/domain/*.js"),
+  assert.ok(sh.includes("app.js") && sh.includes("js/core/*.js") && sh.includes("js/domain/*.js")
+    && sh.includes("js/ui/*.js"),
     "语法脚本少了要查的那几类文件");
 });
 

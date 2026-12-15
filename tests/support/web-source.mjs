@@ -1,0 +1,97 @@
+/* B9 测试数据源适配层：把「被测源码在哪个文件」这件事集中到一处。
+   历史背景：app_core / backup / handlers 三份测试各自 readFileSync("../app.js")，
+   拆模块后函数搬走了，断言本身没错、只是读错了文件。这里按函数名做归属表，
+   fnBody() 自动去对应文件取函数体；断言的匹配式一个字都不改。
+
+   过渡约束：T0 先换数据源、三个新模块尚未拆出。PENDING 里的文件若还不存在，
+   回退读 app.js —— T0 全绿；等 T1/T2/T3 真拆出去，同一行代码自动切到新文件。 */
+import assert from "node:assert/strict";
+import { readFileSync, existsSync, readdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+export const read = (f) => readFileSync(path.join(root, f), "utf8");
+export const exists = (f) => existsSync(path.join(root, f));
+
+const FILES = {
+  app: "app.js",
+  index: "index.html",
+  sw: "sw.js",
+  sheet: "js/ui/sheet.js",
+  "monthly-report": "js/ui/monthly-report.js",
+  "backup-crypto": "js/domain/backup-crypto.js",
+};
+const PENDING = new Set(["js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js"]);
+
+/** 逻辑名 → 真实文件路径（过渡期新模块未落地时回退 app.js） */
+export function fileOf(name) {
+  const f = FILES[name] || name;
+  return PENDING.has(f) && !exists(f) ? "app.js" : f;
+}
+export function sourceOf(name) { return read(fileOf(name)); }
+
+/* 函数归属表：没列进来的仍按 app.js 处理（绝大多数函数原地不动）。
+   拆出去的函数逐条登记，避免「测试还在读旧文件」这种假绿/假红。 */
+const FN_OWNER = {
+  openSheet: "sheet", closeSheet: "sheet", sheetPush: "sheet", installSheetPopstate: "sheet",
+  b64u: "backup-crypto", ub64: "backup-crypto", bkDerive: "backup-crypto",
+  bkEncrypt: "backup-crypto", bkDecrypt: "backup-crypto",
+  repLatest: "monthly-report", monthlyHintText: "monthly-report", openMonthly: "monthly-report",
+  setRepMonth: "monthly-report", svgDonut: "monthly-report", renderMonthly: "monthly-report",
+};
+export const ownerOf = (name) => FN_OWNER[name] || "app";
+export const sourceForFn = (name) => sourceOf(ownerOf(name));
+
+/** 从顶层 function 声明切出函数体。新模块里是 `export function`，边界同样认。 */
+export function fnBody(name) {
+  const src = sourceForFn(name);
+  const i = src.indexOf(`function ${name}(`);
+  assert.ok(i >= 0, `${fileOf(ownerOf(name))} 里找不到 ${name}()`);
+  const next = /\n(?:export\s+)?(?:async\s+)?function\s/g;
+  next.lastIndex = i + 1;
+  const m = next.exec(src);
+  return src.slice(i, m ? m.index : src.length);
+}
+
+/** 按起止标记切一段源码；name 决定去哪个文件切。 */
+export function segment(from, to, name = "app") {
+  const src = sourceOf(name);
+  const i = src.indexOf(from), j = src.indexOf(to, i);
+  assert.ok(i >= 0 && j > i, `${fileOf(name)} 里找不到 ${from} → ${to}`);
+  return src.slice(i, j);
+}
+
+/** js/ui 下的模块文件（T0 目录还不存在时返回空表） */
+export const uiFiles = () => exists("js/ui")
+  ? readdirSync(path.join(root, "js/ui")).filter(f => f.endsWith(".js")).sort().map(f => "js/ui/" + f)
+  : [];
+export const uiSources = () => uiFiles().map(read);
+/** 隐藏金额这类全局扫描用的合并源：app.js + 所有 UI 模块 */
+export const webUiSource = () => [read("app.js"), ...uiSources()].join("\n");
+
+/** 内联 handler 里出现的「函数名(」——与 handlers.test.mjs 原实现逐字一致。 */
+export function inlineNames(src) {
+  const out = new Set();
+  const re = /(?:^|[^\w$])on[a-z]+="(?:event\.stopPropagation\(\);)?([A-Za-z_$][A-Za-z0-9_$]*)\(/g;
+  let m;
+  while ((m = re.exec(src))) {
+    if (m[1] === "if" || m[1] === "document") continue;
+    out.add(m[1]);
+  }
+  return out;
+}
+
+/** shown( 的覆盖区间：括号配对，兼容三元与嵌套括号参数。 */
+export function shownSpans(src) {
+  const spans = [];
+  for (let i = src.indexOf("shown("); i >= 0; i = src.indexOf("shown(", i + 1)) {
+    let depth = 0;
+    for (let j = i + 5; j < src.length; j++) {
+      if (src[j] === "(") depth++;
+      else if (src[j] === ")") { depth--; if (depth === 0) { spans.push([i, j]); break; } }
+    }
+  }
+  return spans;
+}

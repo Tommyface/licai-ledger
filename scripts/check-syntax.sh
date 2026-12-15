@@ -10,7 +10,10 @@ fail() { echo "❌ $*" >&2; exit 1; }
 command -v node >/dev/null 2>&1 || fail "找不到 node：这一项检查要靠它解析页面 JS"
 
 n=0
-for f in app.js sw.js js/core/*.js js/domain/*.js; do
+files=(app.js sw.js js/core/*.js js/domain/*.js)
+# B9：新增 js/ui 模块目录；目录还没建时不展开空 glob（node --check 会拿到字面量）。
+if [ -d js/ui ]; then files+=(js/ui/*.js); fi
+for f in "${files[@]}"; do
   [ -e "$f" ] || fail "要查的文件不存在：$f"
   if ! out=$(node --check "$f" 2>&1); then
     echo "$out" >&2
@@ -19,4 +22,4 @@ for f in app.js sw.js js/core/*.js js/domain/*.js; do
   n=$((n + 1))
 done
 
-echo "✅ 语法门禁：$n 个页面 JS 全部可解析（app.js / sw.js / js/core / js/domain）"
+echo "✅ 语法门禁：$n 个页面 JS 全部可解析（app.js / sw.js / js/core / js/domain / js/ui）"

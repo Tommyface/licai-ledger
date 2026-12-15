@@ -7,13 +7,11 @@
       与 handlers.test.mjs 同一招（读源码），这一层是纯接线，跑不起 DOM。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { read } from "./support/web-source.mjs";
 
-const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
-const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
+/* B9：统一走数据源适配层；加密内核本步仍从 app.js 取源码（模块落地后改 import，T2）。 */
+const app = read("app.js");
+const html = read("index.html");
 
 /* 从 app.js 源码里切出一个顶层函数（async function 也按 "function 名(" 匹配），
    用 new Function 实例化成真函数。只能提取不依赖 window/document 的纯函数。 */
