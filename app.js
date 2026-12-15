@@ -17,7 +17,7 @@ import { $, pad, fmtDate, parseDate, today, money, signMoney, pct, cls, uid, esc
 import { openSheet, closeSheet, sheetPush, installSheetPopstate } from "./js/ui/sheet.js";
 /* B9-T2：加密核心纯函数自持在 domain 模块；bkBridge / 导出导入 / 两个原生回调仍在 app.js。 */
 import { bkEncrypt, bkDecrypt } from "./js/domain/backup-crypto.js";
-/* B9-T3：月报渲染层拆出；DATA/UI 用 getter 注入（会被重新赋值 / 原地改），svgChart 由本文件提供。 */
+/* B9-T3 / B10-T2：月报渲染层拆出；DATA/UI 用 getter 注入（会被重新赋值 / 原地改），svgChart 从 svg-chart.js import 后注入。 */
 import { configureMonthlyView, monthlyHintText, openMonthly, setRepMonth } from "./js/ui/monthly-report.js";
 import { ORG_NAME, detectOrg, detectOrgByProdCode, prodCodeOf, fetchStatus,
   regCodeOf, regCodeFromCloud } from "./js/core/orgs.js";
@@ -72,6 +72,8 @@ import { matchShelf, shelfTags, shelfClass, agentBanks, hasAgents, groupedFields
   shelfMeta, shelfFreshness } from "./js/core/webank.js";
 /* B10-T1：收益计算纯函数簇从 app.js 拆出；界面常量与渲染层仍在 app.js。 */
 import { dateShift, annualNArr, navStats, sinceAnnual, lastNum } from "./js/domain/yield-calc.js";
+/* B10-T2：SVG 折线图拆到 js/ui；configureMonthlyView 仍由本文件注入同一个函数。 */
+import { svgChart } from "./js/ui/svg-chart.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -2470,70 +2472,6 @@ function saveFromLink() {
    ============================================================ */
 const PROD_RANGES = [["1m", "近1月", 30], ["3m", "近3月", 90], ["6m", "近6月", 180], ["1y", "近1年", 365], ["all", "成立来", 0]];
 
-
-/* 内联 SVG 双轴折线图：vals 走左轴（净值），ov 走右轴（叠加指标） */
-/* 纵轴标签格式化：净值图用四位小数（默认），月报的累计收益用元。
-   fmt 由调用方传入，且必须是「已经遮过」的文本 —— 画图这一层不认识钱。 */
-function svgChart(dates, vals, ov, fmt) {
-  const W = 640, H = 230, L = 50, R = 58, T = 16, B = 26;
-  const lab = fmt || (v => v.toFixed(4));
-  const iw = W - L - R, ih = H - T - B;
-  const n = vals.length;
-  if (!n) return `<div class="empty">该区间内没有净值数据</div>`;
-  let nMin = vals[0], nMax = vals[0];
-  for (const v of vals) { if (v < nMin) nMin = v; if (v > nMax) nMax = v; }
-  const span = (nMax - nMin) || Math.max(nMax * 0.004, 0.0008);
-  const lo = nMin - span * 0.18, hi = nMax + span * 0.18;
-  const Yn = v => T + (1 - (v - lo) / (hi - lo)) * ih;
-  const X = i => (n === 1 ? L + iw / 2 : L + i / (n - 1) * iw);
-
-  /* 叠加序列的右轴域（必须含 0，否则看不出正负） */
-  let oLo = 0, oHi = 0, hasOv = false, Yo = () => T;
-  if (ov) {
-    let mn = Infinity, mx = -Infinity, cnt = 0;
-    for (const v of ov) if (v !== null && isFinite(v)) { cnt++; if (v < mn) mn = v; if (v > mx) mx = v; }
-    if (cnt >= 2) {
-      hasOv = true;
-      oLo = Math.min(0, mn); oHi = Math.max(0, mx);
-      if (oHi - oLo < 1e-9) oHi = oLo + 1;
-      Yo = v => T + (1 - (v - oLo) / (oHi - oLo)) * ih;
-    }
-  }
-  const navPts = [];
-  for (let i = 0; i < n; i++) navPts.push(X(i).toFixed(1) + "," + Yn(vals[i]).toFixed(1));
-  const area = `${L},${(T + ih).toFixed(1)} ` + navPts.join(" ") + ` ${(L + iw).toFixed(1)},${(T + ih).toFixed(1)}`;
-
-  let g = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" style="display:block">`;
-  g += `<polygon points="${area}" fill="rgba(91,91,214,.10)" stroke="none"/>`;
-  if (hasOv) {
-    const op = [];
-    for (let i = 0; i < n; i++) {
-      const v = ov[i];
-      if (v === null || !isFinite(v)) continue;
-      op.push(X(i).toFixed(1) + "," + Yo(v).toFixed(1));
-    }
-    if (oLo < 0 && oHi > 0) {
-      const y0 = Yo(0).toFixed(1);
-      g += `<line x1="${L}" y1="${y0}" x2="${L + iw}" y2="${y0}" stroke="#d9dbe6" stroke-width="0.8" stroke-dasharray="3 3"/>`;
-    }
-    g += `<polyline points="${op.join(" ")}" fill="none" stroke="#f0a020" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>`;
-  }
-  g += `<polyline points="${navPts.join(" ")}" fill="none" stroke="#5b5bd6" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
-  g += `<circle cx="${X(n - 1).toFixed(1)}" cy="${Yn(vals[n - 1]).toFixed(1)}" r="3" fill="#5b5bd6"/>`;
-  /* 左轴：净值 */
-  g += `<text x="${L - 8}" y="${T + 4}" text-anchor="end" font-size="10" fill="#9aa0bb">${lab(nMax)}</text>`;
-  g += `<text x="${L - 8}" y="${T + ih}" text-anchor="end" font-size="10" fill="#9aa0bb">${lab(nMin)}</text>`;
-  /* 右轴：叠加指标 */
-  if (hasOv) {
-    g += `<text x="${L + iw + 8}" y="${T + 4}" font-size="10" fill="#e08b00">${oHi.toFixed(2)}</text>`;
-    g += `<text x="${L + iw + 8}" y="${T + ih}" font-size="10" fill="#e08b00">${oLo.toFixed(2)}</text>`;
-  }
-  /* 横轴日期 */
-  g += `<text x="${L}" y="${H - 8}" font-size="10" fill="#9aa0bb">${esc(dates[0].slice(5))}</text>`;
-  g += `<text x="${L + iw}" y="${H - 8}" text-anchor="end" font-size="10" fill="#9aa0bb">${esc(dates[n - 1].slice(5))}</text>`;
-  g += `</svg>`;
-  return g;
-}
 
 /* ---------- 详情页 ---------- */
 const PROD_OVS = [["a7", "7日年化"], ["a14", "14日年化"], ["wan", "万份收益"], ["none", "不叠加"]];

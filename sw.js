@@ -28,7 +28,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* B9-T3：资产月报渲染层（依赖 sheet.js / monthly.js / position.js） */
   "./js/ui/monthly-report.js",
   /* B10-T1：收益计算纯函数簇（dateShift / annualNArr / navStats / sinceAnnual / lastNum） */
-  "./js/domain/yield-calc.js"];
+  "./js/domain/yield-calc.js",
+  /* B10-T2：内联 SVG 双轴折线图（月报与产品详情共用） */
+  "./js/ui/svg-chart.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：
