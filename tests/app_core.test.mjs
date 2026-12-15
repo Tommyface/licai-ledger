@@ -22,7 +22,7 @@ import { sharesOn, hasAnyTrade, computePosition } from "../js/domain/position.js
 import { ocrNavLines } from "../js/domain/ocr.js";
 import { BOARD_COLS, BOARD_LEAN } from "../js/domain/board.js";
 /* B9：源码门禁统一走适配层，函数搬进 js/ui 后断言读的是新家，匹配式不变。 */
-import { sourceOf, sourceForFn, fnBody, shownSpans, uiFiles, webUiSource, exists } from "./support/web-source.mjs";
+import { sourceOf, fnBody, shownSpans, uiFiles, webUiSource, exists } from "./support/web-source.mjs";
 
 const today = fmtDate(new Date());
 const plusDays = n => fmtDate(new Date(Date.now() + n * 86400000));
@@ -339,7 +339,11 @@ test("隐藏：渲染函数不许用裸 cls()，份额不许裸 toFixed(2)", () 
   }
   for (const n of MASK_FN) {
     const b = fnBody(n);
-    const off = sourceForFn(n).indexOf(b);
+    /* QA 修正：SPANS 在 WEB_SRC（app.js + js/ui 合并源）上算，off 必须同坐标系。
+       原用 sourceForFn(n) 单文件偏移，对搬到 js/ui 的 renderMonthly/monthlyHintText
+       会与 SPANS 错配（差一个 app.js 前缀长度），使这条 toFixed 门禁对它们失效。 */
+    const off = WEB_SRC.indexOf(b);
+    assert.ok(off >= 0, `${n}() 在合并源里定位不到，toFixed 门禁会形同虚设`);
     const leak = [];
     const re = /\.toFixed\(2\)/g;
     let m;
