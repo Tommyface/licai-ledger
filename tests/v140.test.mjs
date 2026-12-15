@@ -1,5 +1,5 @@
 /* v140 · P1 + P2 入口设计详细方案专项回归
-   （P1-4 / P1-5 / P2-C AI 研判条目已随 B4 删除；债市与 LLM 条目保留）
+   （P1-4 / P1-5 / P2-C AI 研判条目已随 B4 删除，债市 P2-A 条目已随 B5 删除；LLM 条目保留）
    P2-A 债市弹层去对话框（只行情 + 复制问句）
    P2-B LLM.askCtx 回投解耦（host 保留兼容测试，askCtx 为实际路由）
    版本比对动态，不写死 vNN。 */
@@ -18,15 +18,6 @@ function body(fn) {
 }
 
 /* ---------- P1 ---------- */
-
-/* ---------- P2-A（与 market-page.test.mjs 的 P2-A 断言互补） ---------- */
-test("P2-A 债市弹层去对话框：只行情 + 复制问句，答案仍回 model 页", () => {
-  const b = body("renderMarketSheet");
-  assert.ok(b.includes("marketHeroHtml()"), "缺行情主体");
-  assert.ok(!b.includes("llmPanelHtml("), "债市页仍内嵌对话框");
-  assert.ok(!b.includes("llmStatusLine()"), "债市页仍有模型状态行");
-  assert.ok(b.includes("marketCopyAi()"), "缺复制问句引导");
-});
 
 /* ---------- P2-B：askCtx 回投解耦 ---------- */
 test("P2-B-1 LLM 有 askCtx，llmRepaint 按 ctx 回投，host 三态字面保留兼容旧测试", () => {

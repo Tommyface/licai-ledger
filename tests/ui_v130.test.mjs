@@ -3,9 +3,7 @@
    1) 交易页「我的产品 / 净值数据 / 交易记录」三卡可折叠（details 默认展开）；
    2) 设置页「新净值提醒」可折叠 + App 内改走原生系统通知（不再弹「此环境不支持通知」）；
    3) 首页监控入口移除（底部第 5 tab 是常驻入口；quota.test.mjs 也钉了反向）；
-   4) 首页三行入口（月报/晴雨表/体检）不显示小字、slim 紧凑（market-page.test.mjs 钉了挂点）；
-   5) 债市「更新此刻」的时点呈现：标题行「查于 capturedAt」+ 交易日 17:00 前的
-      「当日批次还没发」提示（market-page.test.mjs 已把两个函数真跑）。
+   4) 首页入口 slim 紧凑的样式保留（债市入口与相关断言已随 B5 下线）。
    这里钉的是接线与文案口径，防止后续重构悄悄退回。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -72,19 +70,4 @@ test("v130-2 设置页提醒折叠 + App 内原生通知接线", () => {
   assert.match(app, /function nativeNotifyCall\(/, "缺原生通知的桥调用 helper");
   /* App 内文案如实讲边界：页面退后台比对暂停 */
   assert.match(app, /定时比对随之暂停/, "App 内没如实说明后台冻结边界");
-});
-
-test("v130-5 债市时点呈现：查于 capturedAt + 当日批次未发布提示", () => {
-  assert.match(app, /function marketCheckedAtText\(/, "缺「查于」时刻 helper");
-  assert.match(app, /function marketPendingText\(/, "缺「当日批次还没发」提示函数");
-  assert.match(app, /今日（\$\{today\.slice\(5\)\}）批次预计约 17:00 发布/,
-    "提示文案没写清发布时点");
-  assert.match(app, /checkedAtText: marketCheckedAtText\(MARKET\)/,
-    "债市页没把「查于」传进面板");
-  assert.match(app, /pend \? `<span class="mkt-stale">\$\{esc\(pend\)\}<\/span>`/,
-    "状态条没接「当日批次还没发」提示");
-  /* 纯函数层：标题行 hint 支持 checkedAtText，未传时行为不变（模型接入页不受影响） */
-  const mk = read("js/core/market.js");
-  assert.match(mk, /opts && opts\.checkedAtText/, "market.js 面板没接 checkedAtText");
-  assert.match(mk, /· 查于 \$\{esc/, "标题行没有「查于」字样");
 });

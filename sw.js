@@ -2,27 +2,17 @@
    外壳缓存优先；数据由 GitHub 同步，不走缓存
    注意：改 app.js / index.html 后必须把下面的 CACHE 版本号 +1，
         并与 app.js 里的 APP_VER 保持一致（scripts/check-version.sh 会校验）。 */
-const CACHE = "licai-ledger-v146";
+const CACHE = "licai-ledger-v147";
 const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.png", "./icon-512.png",
   /* 拆出去的 ES module：漏一个就会「index 新、模块旧」或装完离线打不开
      （check-version.sh 会从 app.js 的 import 逐层走一遍，比对这张表） */
   "./js/core/util.js", "./js/core/orgs.js", "./js/core/paste.js", "./js/core/disc.js",
-  /* v141：统一数据源装载器（app.js 顶层 import，漏了离线整页 module 解析 404） */
-  "./js/core/loader.js",
   /* v105：逐源耗时统计（纯函数；第 0 期「先量后调」用） */
   "./js/core/navstats.js",
   /* v127：额度监控探测包（quota.js 由 app.js 顶层 import，漏了整页 module 解析 404） */
   "./js/core/quota.js",
   /* v97：微众稳健货架静态索引 + 全部判断收口的纯函数模块（同步 import、离线可用） */
   "./js/core/webank.js", "./js/core/webank-shelf.js",
-  /* v100：债市晴雨表（私有仓每日官方曲线推导，公开仓只读） */
-  "./js/core/market.js",
-  /* v116：债市「此刻」层（东财行情 JSONP 直连，与日终层并列、不混算） */
-  "./js/core/livebond.js",
-  /* v134：债市实时行情表 + 收蛋估算（由 app.js 顶层 import，漏了离线整页空白） */
-  "./js/core/markettable.js",
-  /* v118：宏观层（CPI/PPI/PMI 月度实际值，同为 JSONP 直连，第三个时点） */
-  "./js/core/macro.js",
   /* v120：信息面待核线索（私有仓 news.json 云端快照，接口开关在模块内） */
   "./js/core/news.js",
   /* v122/P1：AnySearch 独立检索线索包（news.js 会 import，漏了整页 module 解析 404） */

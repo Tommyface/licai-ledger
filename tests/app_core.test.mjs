@@ -1270,10 +1270,11 @@ test("npm test 与 CI 测试入口是单一来源：通配 tests/*.test.mjs", ()
   assert.ok(!/node --test tests\/[A-Za-z]/.test(pkg.scripts.test), "npm test 不许再列硬编码文件名");
   assert.match(ci, /run: npm test/, "CI 测试步必须直接调 npm test（单一来源）");
   /* 磁盘上确实有一批 *.test.mjs，且都被通配覆盖（同步 fs 扫描，纯本地零成本）。
-     B4 按功能删减移除了 5 个 F14 专属测试文件（brief/report/trend×2/pubcal），下限随之下调；
+     B4 按功能删减移除了 5 个 F14 专属测试文件（brief/report/trend×2/pubcal），
+     B5 再移除 7 个 F15 专属文件（market×2 / livebond / livepoll / markettable / macro / loader），下限随之下调；
      这里只守「不是空目录 / 通配没失效」，不是钉死历史文件数。 */
   const files = readdirSync(new URL("./", import.meta.url)).filter(x => x.endsWith(".test.mjs"));
-  assert.ok(files.length >= 30, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
+  assert.ok(files.length >= 29, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
 });
 
 /* ---- 模型接入（T3）的页面侧接线 ----
@@ -1864,7 +1865,7 @@ test("v115：弹层重绘不许再用 closeSheet —— 那是退一格历史，
      浏览器里同文档退栈看不出问题，WebView 上 goBack 落到初始条目会重新加载文档，
      JS 上下文重建 —— 正在跑的那一发回来时没人接得住，用户看到的就是「切页面就打断」。
      openSheet 本身已经做了「换内容 + 显示 + 该压哨兵时压一条」，够用。 */
-  for (const fn of ["renderLlmSheet", "renderMarketSheet"]) {
+  for (const fn of ["renderLlmSheet"]) {
     /* 只认「独立成行的调用」：注释里解释这件事时当然会写到这个名字 */
     assert.ok(!/^\s*closeSheet\(\);\s*$/m.test(fnBody(fn)), fn + " 里又在重绘时退栈了");
   }
@@ -1912,47 +1913,6 @@ test("v115：弹层关了就不许再画 —— 画一次就是替用户把窗�
 
 
 /* 版本闭包不在这里钉：scripts/check-version.sh + handlers 的版本钉子总测是唯一权威（v97 纪律）。 */
-
-/* ---- v126 · 债市行情实时直抓 + 更新时间标注 ---- */
-test("v126 债市直抓接线：native 优先 / 云端降级 / src 随缓存", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  /* 桥入口：mode:"market" 载荷 + 120 秒兜底（market_weather 各端点自带超时重试） */
-  assert.match(src, /function nativeMarketFetch\(\)/, "缺 nativeMarketFetch：App 内没法实时抓债市");
-  assert.match(src, /window\.NativeNav\.fetch\(id, JSON\.stringify\(\{ mode: "market" \}\)\)/,
-    "nativeMarketFetch 没发 mode:\"market\"");
-  assert.match(src, /债市实时抓取超时（120 秒）/, "120 秒兜底定时器缺失");
-  /* marketRefresh：App 内先 native（不依赖数据同步配置），校验不过降级云端 */
-  const mr = src.slice(src.indexOf("function marketRefresh(opts = {})"),
-                       src.indexOf("/** 启动时：先装缓存"));
-  assert.match(mr, /const inApp = nativeFetchAvailable\(\)/, "marketRefresh 没判 App 内");
-  assert.match(mr, /if \(!inApp && !syncCfgOk\(\)\)/, "网页端仍必须守 syncCfgOk 闸");
-  assert.match(mr, /nativeMarketFetch\(\)/, "App 内分支没调 nativeMarketFetch");
-  assert.match(mr, /validateMarket\(r\.market\)/, "native 回包必须过整包校验（坏包不进页面）");
-  assert.match(mr, /src = "cloud"/, "云端降级要标 src=cloud");
-  assert.match(mr, /MARKET_ST\.src = src/, "来源没写状态：状态条分不清直抓与云端");
-  /* 直抓失败且云端也不可用 → 报真实原因，不吞成通用文案 */
-  assert.match(mr, /if \(!m && !syncCfgOk\(\)\) throw new Error/, "双通道皆缺时不报真实原因");
-  /* 缓存恢复：src 落盘（旧缓存按 cloud 算） */
-  assert.match(src, /MARKET_ST\.src = String\(o\.src \|\| "cloud"\)/, "缓存恢复没带 src");
-  assert.match(src, /src: MARKET_ST\.src \|\| "cloud"/, "缓存保存没带 src");
-  /* 状态条：直抓与更新文案分开（两层时点纪律） */
-  assert.match(src, /s\.src === "native" \? "本机直抓" : "本机更新"/, "状态条没按 src 区分来源");
-});
-
-test("v126 播报合并：更新此刻的 toast 带债市直抓口径；网页端闸门不放水", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const mra = src.slice(src.indexOf("async function marketRefreshAll(opts = {})"),
-                        src.indexOf("/** 拉一次最新快照。"));
-  assert.match(mra, /nativeFetchAvailable\(\) \|\| syncCfgOk\(\)/,
-    "「更新此刻」没放行 native：没配同步的 App 点按钮拿不到实时曲线");
-  assert.match(mra, /dayLive = dayOk && MARKET && MARKET_ST\.src === "native"/,
-    "播报没按 native 来源给债市口径");
-  assert.match(mra, /债市已实时抓取（/, "播报缺「债市已实时抓取」文案");
-  /* marketRefresh 本体不再播报（死代码 reason:"manual" 已删） */
-  const mr = src.slice(src.indexOf("function marketRefresh(opts = {})"),
-                       src.indexOf("/** 启动时：先装缓存"));
-  assert.ok(!mr.includes('reason === "manual"'), "marketRefresh 里的播报死代码没删干净");
-});
 
 /* ---- v128 · 额度监控（微众货架 + 我的产品池）：网页层只做配置/展示，抓数/常驻/通知归 Java 前台服务 ---- */
 test("v128 监控职责边界：网页层不设 JS 定时轮询、不直连微众，后台常驻/通知归 Java 前台服务", () => {

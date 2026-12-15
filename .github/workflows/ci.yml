@@ -36,12 +36,6 @@ jobs:
       - name: 静态索引健康（软哨兵）
         run: node scripts/check-shelf-freshness.mjs
 
-      # v100 · 债市晴雨表参考数据门禁：data/market.reference.json 必须过
-      # js/core/market.js 的 validateMarket（与页面/测试同一个函数，不存在第二套判据）。
-      # 校验失败 / 方向符号打架 / 禁用词命中 → 硬红；快照过期只软提示不阻断。
-      - name: 债市参考数据门禁
-        run: node scripts/check-market.mjs
-
       - name: 语法检查
         run: |
           node --check app.js

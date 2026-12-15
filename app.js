@@ -13,7 +13,6 @@
 import { $, pad, fmtDate, parseDate, today, money, signMoney, pct, cls, uid, esc, toast, dayDiff,
   maskMoney, maskTone }
   from "./js/core/util.js";
-import { createLoader, makeState } from "./js/core/loader.js";
 import { ORG_NAME, detectOrg, detectOrgByProdCode, prodCodeOf, fetchStatus,
   regCodeOf, regCodeFromCloud } from "./js/core/orgs.js";
 import { parseProductInput, rowAddable } from "./js/core/paste.js";
@@ -59,25 +58,6 @@ import { llmReq, llmParse, llmChunkFeed, llmChunkJoin, llmCanRetry,
    数据层通了、展示层没接，用户无从知道这一发是真检索还是「200 假成功」。
    MaaS 预设两个常量也从这里拿，端点/模型名不再散落两处。 */
 import { xfBannerHtml, XF_NO_CITATIONS, XF_UNGROUNDED, XF_DEFAULT_BASE, XF_MODEL } from "./js/core/websearch.js";
-/* v100：债市晴雨表（私有仓每日官方曲线推导，公开仓只读）。校验/分组/面板/快照块
-   判据全收口在 js/core/market.js（tests/market.test.mjs 与私有仓同一条契约）。 */
-import { MARKET_SCHEMA, validateMarket, marketAiBlock, marketAiTextSafe,
-  marketPanelHtml, marketStat, marketCutoffText, marketAgeText } from "./js/core/market.js";
-/* v116：债市「此刻」层 —— 东方财富行情，JSONP 直连（<script> 不受 CORS 限制），
-   一次点击两个请求拿全 12 项 + T 主力分时。与上面的日终层并列、不混算：
-   日终层是 33 格中债估值（T-1），此刻层是 12 项盘中参考价，两层各标各的时点。
-   解析/单位/方向/时点四条规则全在 js/core/livebond.js，app.js 只负责发请求与拼装。 */
-import * as LV from "./js/core/livebond.js";
-/* v134：债市「实时行情表」+ 收蛋估算（调研报告落地层）。
-   ★ 纯展示模块：聚合已有的此刻层 12 项 + 日终 33 格成一张表，零新数据源。
-   ★ 收蛋是推算值，只在这里现算现渲染，绝不落 LIVE/MARKET/aiText，
-     绝不进 llmSnapText 或任何模型装配链路。
-     隔离护栏与反向断言见 js/core/markettable.js 文件头与 tests/markettable_v134.test.mjs。 */
-import { realtimeTableHtml, realtimeTableText } from "./js/core/markettable.js";
-/* v118：宏观层 —— CPI / PPI / 制造业 PMI 的月度实际值，同样 JSONP 直连东财数据中心。
-   它既不进此刻层（月度 vs 秒级），也不进日终层（统计口径 vs 估值曲线），自成一个时点。
-   解析与口径在 js/core/macro.js。 */
-import * as MC from "./js/core/macro.js";
 /* v120：信息面 · 待核线索 —— 私有仓 news.json 的云端快照（S1 网页端闭环）。
    与上面三层最大的区别：它**不进事实层**，verified 恒 false，不喂给研判。
    校验 / 接口开关 / 渲染全收口在 js/core/news.js，app.js 只负责取数与缓存。
@@ -107,7 +87,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v146";
+const APP_VER = "v147";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -189,28 +169,9 @@ let SYNC_MEM_TOKEN = "";   /* 网页版专用：只在内存里，绝不进 loca
    表达（主源先落、第二源只补空白），判据仍在 applyAutoDisc 那一个入口里。 */
 const RULES_FEED_PATH = "product-rules.json";
 const OFFICIAL_FEED_PATH = "official-rules.json";
-/* v100：债市晴雨表快照（私有仓 Update NAV 每日随净值一起写）。同样是「附带信息」：
-   读不到、校验不过都静默降级成 null —— 一次行情文件读取失败不能变成「拉取失败」。
-   与 MARKET_SCHEMA 是同一条契约，校验收口在 js/core/market.js。 */
-const MARKET_PATH = "market.json";
-let MARKET = null;
-/* ---------- v107：债市快照的取数与刷新状态 ----------
-   为什么另开一条通道：v100-v106 的 MARKET 只在 syncPull（整包拉 licai-data.json）
-   里取，而且只进内存 —— 冷启动到同步完成之间、以及没配同步时，债市页永远是
-   「暂无行情数据」。这条通道只拉 market.json 一个文件（约 10KB），三个时机触发：
-     ① 启动（配了同步就静默拉一次）
-     ② 打开债市页、且距上次成功超过 MARKET_TTL
-     ③ 用户点「更新」
-   读不到不清空旧快照：一次网络抖动不该让人丢掉本来能看的行情，只在状态行说实话。
-   缓存进 localStorage 而不是 DATA —— 进账本就跟着整文件同步来回搬，还会把
-   一个「附带信息」变成推送负载。 */
-const LS_MARKET = "licai.marketCache";
-const MARKET_TTL = 10 * 60 * 1000;      /* 打开债市页的自动刷新阈值 */
-const MARKET_ST = { phase: "idle", at: 0, err: "", cached: false, src: "" };
-let _mktBusy = null;                    /* 在途去重：连点「更新」只发一次请求 */
 
 /* ---------- v121：信息面 · 待核线索（S1 网页端闭环 + S2 本机直抓）----------
-   与 market.json 同一条取数通道（ghReq 读私有仓 contents），但**不进事实层**：
+   走 ghReq 读私有仓 contents 这条取数通道，但**不进事实层**：
    新闻无法逐条回源核实，verified 恒 false，研判的数字白名单里一个都不许出现。
    接口选择开关是架构必需品 —— 云端有 L1 触发断裂 + cron 排队 + CDN 缓存，
    网页端只能拿到「上一轮的快照」，所以默认 cloud 且显式写数据时点 / 非实时；
@@ -223,7 +184,7 @@ let _mktBusy = null;                    /* 在途去重：连点「更新」只�
 const NEWS_PATH = "news.json";
 const LS_NEWS = "licai.newsCache";
 const LS_NEWS_CH = "licai.newsChannel";
-const NEWS_TTL = 10 * 60 * 1000;      /* 打开债市页的自动刷新阈值，与日终层同档 */
+const NEWS_TTL = 10 * 60 * 1000;      /* 信息面线索的自动刷新阈值（10 分钟） */
 let NEWS = null;
 const NEWS_ST = { phase: "idle", at: 0, err: "", ch: newsChannelLoad() };
 let _newsBusy = null;
@@ -246,45 +207,6 @@ function newsChannelLoad() {
   } catch (e) { return "cloud"; }
 }
 
-/* ---------- v116：债市「此刻」层 ----------
-   为什么另起一层而不是改 market.json：那份是 33 格日终矩阵（中债官方曲线推导），
-   云端每天 3 次生成，白天点它永远是早上那份 —— 这正是「3 点点了没反应」的根因。
-   此刻层走浏览器直连东财行情（JSONP），点一下 1~2 秒出数，不需要令牌、不耗 Actions。
-   两条数据不许混：口径不同（盘中参考价 vs 日终估值），界面上不做差、不互补。 */
-const LS_LIVE = "licai.liveBond";
-const LIVE_TTL = 60 * 1000;             /* 打开债市页时的自动刷新阈值（此刻层要快一点） */
-const LIVE_POLL_MS = 30 * 1000;         /* v138：前台轮询间隔。仅在债市页打开且页面可见时静默刷此刻层 */
-const LIVE_COOL = 5 * 1000;             /* 手动连点冷却：5 秒内重复点只算一次 */
-const LIVE_TIMEOUT = 8000;              /* 单请求超时：一个 ulist + 一个 trends2 */
-let LIVE = null;
-const LIVE_ST = { phase: "idle", at: 0, err: "", miss: [], lastTry: 0 };
-let _liveBusy = null;
-
-/* ---------- v119：指数近期变化（5 日 / 20 日） ----------
-   与此刻层分两条通道、两套 TTL，理由不同：
-     · 此刻层几十秒就变，TTL 60 秒；
-     · 日 K 一天才多一根，TTL 15 分钟已经足够 —— 跟着 60 秒刷新等于每分钟白发两个请求。
-   但两者要「合起来」才有意义：日 K 在盘中常常还没有当天那根，算 5 日变化就会少算今天。
-   所以 HIST 只存原始 K 线，补今天这一步放到 histView() 里做（那时手上一定有 LIVE）。 */
-const LS_HIST = "licai.idxHist";
-const HIST_TTL = 15 * 60 * 1000;
-const HIST_COOL = 5 * 1000;
-let HIST = null;
-const HIST_ST = { phase: "idle", at: 0, err: "", lastTry: 0 };
-let _histBusy = null;
-
-/* ---------- v118：宏观层 ----------
-   月度数据，一天最多变一次，所以 TTL 给 6 小时而不是此刻层的 60 秒 —— 每次打开
-   都拉三个请求纯属浪费；但也不能永久缓存，否则月中公布新数据后永远看不到。
-   三个指标各发一个请求（接口按 reportName 分表，没有合并取法），实测每个约 1.5 KB。 */
-const LS_MACRO = "licai.macro";
-const MACRO_TTL = 6 * 60 * 60 * 1000;
-const MACRO_TIMEOUT = 8000;
-let MACRO = null;
-/* v141 P1-1：宏观是第一个迁到统一装载器的源。MACRO_ST 由 makeState 建（四字段
-   与原来逐字一致），MACRO/MACRO_ST 的引用保持稳定 —— marketHeroHtml 的 new Function
-   注入测试和所有消费点一行不改。busy / TTL / 失败保留旧值 / 状态推进收口到 loader。 */
-const MACRO_ST = makeState();
 let RULES_QUOTES = {};
 /* 提醒状态（本机）：on = 用户是否开启了系统通知；lastCheck = 上次比对云端的时间戳；
    v95：seen = 已提醒过的「产品id@披露日」去重集（B1）；quiet/thresh 默认档出自
@@ -695,9 +617,6 @@ function annualize(profit, y, m) {
 function renderHome() {
   const pf = portfolio();
   $("totalAsset").textContent = shown(money(pf.totalAsset));
-  /* v104：首页这行改挂债市晴雨表，副标题由 marketHintText() 按 MARKET 现况给
-     （数据日期 / 核验状态 / 红绿白蓝统计）；没读到快照就说没读到，不编数字。 */
-  if ($("marketHint")) $("marketHint").textContent = marketHintText();
   /* 资产月报入口那行提示（v55）：让用户不点开也知道这个月赚了多少、值不值得看 */
   if ($("monthlyHint")) $("monthlyHint").textContent = monthlyHintText();
   /* 今日/区间收益 */
@@ -2261,76 +2180,23 @@ function llmSnapItems() {
   });
 }
 /** 按本机设置把快照压成文本；金额位跟「隐藏金额」走。
-    v100：verified 的债市快照附在台账之后 —— 模型问「今天债市怎么样、我的收益
-    为什么这样」时才有依据；未核验的行情不给模型当真数（marketAiBlock 内判）。 */
+    债市快照装配已随 F15 下线，这里只发台账快照本体（B7 前保留该函数名与签名）。 */
 function llmSnapText() {
-  const base = llmSnapshot(llmSnapItems(), { hide: !!DATA.settings.hideAmount, today: today() });
-  const blk = marketAiBlock(MARKET);
-  return blk ? `${base}\n\n${blk}` : base;
+  return llmSnapshot(llmSnapItems(), { hide: !!DATA.settings.hideAmount, today: today() });
 }
 /** 发之前就能看见要发什么 —— 这一行的存在就是为了「勾上了不是稀里糊涂出去的」。 */
 function llmSnapLine() {
   const n = DATA.products.length;
   if (!LLM.withData) return `<div class="cap" style="padding-top:2px">现在没带台账数据：模型只听得到你敲进框里那一句。</div>`;
   const s = llmSnapText();
-  const mkt = MARKET ? marketAiBlock(MARKET) : "";
-  const mktNote = !MARKET ? ""
-    : mkt ? ` · 债市快照已附（${MARKET.weather.asOf}）` : " · 债市快照未附（未核验）";
   return `<div class="cap" style="padding-top:2px">本轮会带上：${Math.min(n, LLM_SNAPSHOT_MAX_ITEMS)} / ${n} 只 · ${s.length} 字`
     + (n > LLM_SNAPSHOT_MAX_ITEMS ? `（超过 ${LLM_SNAPSHOT_MAX_ITEMS} 只的写在末尾，不静默截）` : "")
-    + mktNote
     + (DATA.settings.hideAmount ? " · 金额按本机「隐藏金额」隐去" : "") + "</div>";
 }
 function llmDataToggle() {
   const el = $("llmData");
   LLM.withData = !!(el && el.checked);
   llmRepaint();
-}
-
-/* v100：复制债市 aiText。App WebView 的 navigator.clipboard 未必在安全上下文里，
-   失败退回隐藏 textarea + execCommand 的老办法；两条路都不行就给实话。 */
-function marketCopyAi() {
-  const t = marketAiTextSafe(MARKET);
-  if (!t) return toast("没有可复制的债市快照文本", 2600);
-  const done = () => toast("已复制债市快照文本");
-  const fallback = () => {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      done();
-    } catch (e) { toast("复制失败：" + String(e).slice(0, 80), 3000); }
-  };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(t).then(done, fallback);
-  } else fallback();
-}
-/* v134：复制「实时行情表」纯文本快照（TSV，可贴 Excel）。与 marketCopyAi 分工不同：
-   这个复制的是本机现算的表（含收蛋推算，但整段免责一起带走）；aiText 那条是私有仓
-   已核验的日终快照，给模型当依据用的。两条都只由用户手动点按触发，不自动外发。
-   ★ 收蛋文本在此出现是「用户主动复制」，不是「自动装配进模型」——
-     llmSnapText 与模型装配链路一条都不碰这里，见 v134 专项反向断言。 */
-function marketCopyTable() {
-  const t = realtimeTableText(LIVE, MARKET, {
-    phase: LV.livePhaseOf(new Date(), isTradeDay),
-  });
-  if (!t) return toast("没有可复制的行情表", 2600);
-  const done = () => toast("已复制实时行情表（含收蛋免责说明）");
-  const fallback = () => {
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      done();
-    } catch (e) { toast("复制失败：" + String(e).slice(0, 80), 3000); }
-  };
-  if (navigator.clipboard && navigator.clipboard.writeText) {
-    navigator.clipboard.writeText(t).then(done, fallback);
-  } else fallback();
 }
 
 function llmBridge() {
@@ -2582,28 +2448,10 @@ function llmHistoryHtml() {
   return `<div class="card-t" style="margin:16px 0 6px"><h2 style="font-size:14px">上文（${LLM.turns.length} 轮）</h2>
     <span class="hint">只在本机内存里 · 发下一轮时压成文本带上</span></div>${rows}`;
 }
-/* v104：模型对话的两个宿主共用同一套 LLM 状态机。
-   openLlm / openMarket 是「从哪儿进来」的入口，只负责设 host；
+/* v104：模型对话统一在「模型接入」页 —— openLlm 设 host；
    llmRepaint 是「这一轮又重画一次」的唯一通道 —— 发问 / 回传 / 超时 / 取消 /
-   清上文 / 勾台账 / 存配置全部走它，按 host 分派。若这些点直接调 openLlm()，
-   在债市晴雨表页发一句，答案回来会被换成「模型接入」页，行情当场消失。 */
+   清上文 / 勾台账 / 存配置全部走它。 */
 function openLlm() { LLM.host = "llm"; renderLlmSheet(); }
-function openMarket() {
-  LLM.host = "market";
-  renderMarketSheet();
-  /* v107 打开即刷：手里这份超过 TTL 就静默拉一次（先显示旧数据，回来只重画行情区）。
-     不 await —— 网络慢不该让「点开债市」这件事卡在转圈上。 */
-  if (Date.now() - (MARKET_ST.at || 0) > MARKET_TTL) marketRefresh({ silent: true });
-  /* v116：此刻层 TTL 只有 60 秒 —— 打开就该看到当下，不必先点一次按钮。
-     静默失败不打扰：块里会写「这一次没取到」和原因，旧值仍在。 */
-  if (Date.now() - (LIVE_ST.lastTry || 0) > LIVE_TTL) liveRefresh({ silent: true });
-  /* v118：宏观 TTL 6 小时。月度数据，没必要每次点开都拉三个请求。 */
-  if (macroLoader.needRefresh()) macroRefresh({ silent: true });
-  /* v119：指数日 K TTL 15 分钟。histRefresh 自己判 TTL，这里不用再套一层判断。 */
-  histRefresh({ silent: true });
-  /* v120：信息面线索。只有 cloud 通道、且超过 TTL 才静默拉一次；off 不请求。 */
-  if (NEWS_ST.ch === "cloud" && Date.now() - (NEWS_ST.at || 0) > NEWS_TTL) newsRefresh({ silent: true });
-}
 /** 弹层现在开着吗？（遮罩这一层就是「有没有弹层」的唯一真相） */
 function sheetOpen() { return !!($("mask") && $("mask").classList.contains("show")); }
 function llmRepaint() {
@@ -2624,121 +2472,11 @@ function llmRepaint() {
   /* v140 P2-B：有登记的回投函数就回它那里 —— 这是「答案回到发起它的那一页」的真相。
      没有 askCtx 时退回 host 分派（兼容旧路径 / 历史调用）。 */
   if (LLM.askCtx && typeof LLM.askCtx.repaint === "function") { LLM.askCtx.repaint(); return; }
-  if (LLM.host === "market") renderMarketSheet();
-  else renderLlmSheet();
+  /* v140：LLM.host === "market" 字面留作旧状态兼容标记；F15 债市弹层下线后统一回投「模型接入」。 */
+  renderLlmSheet();
 }
-/** 首页「债市晴雨表」入口副标题：把数据截止时点与核验状态摆到点开之前。
-    没数据就说实话，不编日期也不编数字。 */
-function marketHintText() {
-  if (!MARKET) {
-    if (MARKET_ST.phase === "loading") return "债市行情 · 正在读取最新快照…";
-    if (MARKET_ST.phase === "err") return "债市行情 · 没读到快照（点开可重试）";
-    return "债市行情 · 未读取到快照（需配置数据同步）";
-  }
-  const st = marketStat(MARKET);
-  const ok = !!(MARKET.meta && MARKET.meta.verified === true);
-  /* 首页这一行只有一行宽度：截止时点省掉「截至」二字，日期省掉年份（债市数据不会
-     落后一年），时点保留 —— 4 个统计数字一个都不能省，省哪个都会让「红绿白蓝加起来
-     不等于 33」变得看不出来。完整日期在弹层状态条里给。 */
-  const cut = marketCutoffText(MARKET).replace(/^截至 (\d{4}-)?/, "") || MARKET.weather.asOf;
-  return `${cut} · ${ok ? "已核验" : "未核验"} · 红 ${st.up} / 绿 ${st.down} / 白 ${st.flat} / 蓝 ${st.none}`;
-}
-/** 截止时间 + 本机取数时刻 + 更新按钮。两块时间分开写、不合并：
-    上面那行是「数据截止到哪个时点」（行情本身的属性），
-    下面那行是「我们这台机器什么时候取到的」（本机行为）—— 混成一句就成了含糊的「更新时间」。 */
-function marketStateBar() {
-  const s = MARKET_ST;
-  /* v116：这一条讲的是「日终层」；此刻层在自己的块头里写自己的时点，两者不合并 ——
-     合并成一句「更新时间」就等于说这两层是同一个东西。 */
-  /* v119：hist 也算进「正在摸排」—— 但只在没有旧数据时才算，
-     否则 15 分钟才拉一次的东西会让按钮一直转。 */
-  const run = s.phase === "loading" || LIVE_ST.phase === "loading"
-    || (HIST_ST.phase === "loading" && !HIST);
-  const cut = MARKET ? marketCutoffText(MARKET) : "";
-  const stale = MARKET ? marketStaleText(MARKET) : "";
-  const pend = !stale && MARKET ? marketPendingText(MARKET) : "";
-  const age = marketAgeText(s.at);
-  let liveLine;
-  if (run) liveLine = `<span class="mkt-live">正在摸排：此刻层（东财）+ 日终层（私有仓）…</span>`;
-  else if (s.phase === "err") {
-    /* 拆两行：s.err 自己常带括号，再套一层「（下面仍是…）」就成了括号套括号，
-       读起来要倒回去数。失败原因一行、旧数据仍在另一行，各说一件事。 */
-    liveLine = `<span class="mkt-live mkt-live-bad">日终层更新失败：${esc(s.err)}</span>`
-      + (MARKET ? `<span class="mkt-live">下面仍是上次取到的数据，可以继续看</span>` : "");
-  }
-  else if (age) liveLine = `<span class="mkt-live">${s.cached ? "本机缓存"
-    : s.src === "native" ? "本机直抓" : "本机更新"} ${esc(age)}</span>`;
-  else liveLine = `<span class="mkt-live">日终层还没取过数据</span>`;
-  return `<div class="mkt-bar">
-    <div class="mkt-bar-l">
-      <b>${cut ? `日终 ${esc(cut)}<span class="mkt-cut-x" style="margin-left:7px;font-weight:400">现券收盘</span>` : "日终 · 暂无快照"}</b>
-      ${stale ? `<span class="mkt-stale">${esc(stale)}</span>`
-        : pend ? `<span class="mkt-stale">${esc(pend)}</span>` : ""}
-      ${liveLine}
-    </div>
-    <button class="mkt-upd" ${run ? "disabled" : ""} onclick="marketRefreshAll({force:true})">${run ? "摸排中…" : "↻ 更新此刻"}</button>
-  </div>`;
-}
-/** 债市页上部：状态条 + 此刻层 + 日终矩阵 + 复制快照。
-    v116：此刻层在最上（点按钮就是为它），日终层在下；两层各自带时点与口径说明。
-    日终层没数据时给降级说明，此刻层照常显示 —— 一层缺了不许把另一层也挡住。 */
-/** v130：债市页标题行的「查于」时刻 —— 取整包校验必填的 meta.capturedAt（MM-DD HH:MM）。
-    点「更新」后数据日期可能仍是上一交易日（中债当日批次约 17:00 发布），
-    「查于」能证明这次点击真的现抓了。 */
-function marketCheckedAtText(m) {
-  const cap = String((m && m.meta && m.meta.capturedAt) || "");
-  return /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(cap)
-    ? `${cap.slice(5, 10)} ${cap.slice(11, 16)}` : "";
-}
-
-function marketHeroHtml() {
-  const bar = marketStateBar();
-  const phase = LV.livePhaseOf(new Date(), isTradeDay);
-  const liveHtml = LV.liveBlockHtml(LIVE, {
-    phase,
-    ageText: LIVE_ST.at ? marketAgeText(LIVE_ST.at) : "",
-    err: LIVE_ST.phase === "err" ? LIVE_ST.err : "",
-    /* v119：5 日 / 20 日。histView() 每次重算（30 根 × 2，开销可忽略），
-       这样只要 LIVE 晚于 HIST 到达，下一次重画就会自动把今天补进序列。 */
-    hist: histView(),
-    /* 只有「真的试过、真的没有」才写灰字；从没取过（idle）就留空，
-       否则首次打开会先看到一句「没取到」，一秒后才变成数字。 */
-    histErr: HIST_ST.phase === "err" ? HIST_ST.err
-      : (HIST_ST.phase === "ok" && HIST_ST.err) ? HIST_ST.err : "",
-  });
-  const daily = MARKET
-    ? marketPanelHtml(MARKET, { cut: false, checkedAtText: marketCheckedAtText(MARKET) })
-      + (marketAiTextSafe(MARKET)
-        ? `<div class="row-btn" style="margin-top:6px"><button class="btn gh" style="flex:1" onclick="marketCopyAi()">复制债市快照文本（aiText）</button></div>`
-        : "")
-    : `<div class="note b" style="margin-top:10px">日终层暂无数据：它来自私有仓 market.json（中债估值，T-1）。
-        点上面的「↻ 更新此刻」会一并拉一次；拉不到就按没有处理，页面不编造任何数字。</div>`;
-  /* v118：宏观放在日终层之后 —— 时间尺度从「T-1 估值」走到「上一个月的统计」，
-     越往下越慢，与页面的阅读顺序一致。没数据且没出错时不画（第一次点开正在取）。 */
-  const macroHtml = (MACRO || MACRO_ST.phase === "err")
-    ? MC.macroBlockHtml(MACRO, {
-      today: today(),
-      atText: MACRO_ST.at ? marketAgeText(MACRO_ST.at) : "",
-      err: MACRO_ST.phase === "err" ? MACRO_ST.err : "",
-    })
-    : "";
-  /* v120：线索区放在宏观之后 —— 时间尺度从「T-1 估值」到「月度统计」再到
-     「上一轮抓到的快讯」，越往下越慢、也越不能当数据用。它独立成块，
-     不进 llmPanelHtml 的快照、不进研判事实层（见 js/core/news.js 文件头）。 */
-  /* v134：实时行情表。折叠卡片（v130 起债市页的折叠规矩），默认展开 ——
-     用户要的是「能生成一张实时行情表」，不该藏在第二屏。表体每次 marketPaint()
-     都用当前 LIVE/MARKET 现算，点「↻ 更新此刻」两层一回来就整表重算，不落缓存。
-     ★ 收蛋估算在这个表里现算现展示，绝不写进 LIVE/MARKET，也不接任何模型装配入口。 */
-  const rtHtml = `<details class="card rt-fold" open style="margin:8px 0">
-    <summary class="card-t"><h2>实时行情表</h2><span class="hint">此刻层明细 + 日终矩阵统计 + 收蛋推算</span></summary>
-    ${realtimeTableHtml(LIVE, MARKET, { phase, checkedAtText: marketCheckedAtText(MARKET) })}
-    <div class="row-btn" style="margin-top:6px"><button class="btn gh" style="flex:1" onclick="marketCopyTable()">复制实时行情表（纯文本 · 可贴 Excel）</button></div>
-  </details>`;
-  return bar + liveHtml + rtHtml + daily + macroHtml + newsHeroHtml();
-}
-/** 共用的「接着问」对话区。withMarket=true 时把行情块嵌在快照行之后
-    （设置页「模型接入」保持原样）；债市页传 false —— 行情已在上部单独渲染，
-    不重复渲染第二遍。heading 由宿主决定。 */
+/** 共用的「接着问」对话区。withMarket 参数留作旧调用兼容（债市行情块已随 F15 下线）；
+    heading 由宿主决定。 */
 function llmPanelHtml(withMarket, heading) {
   const used = llmUsed();
   const bg = llmBudget(used);
@@ -2754,8 +2492,6 @@ function llmPanelHtml(withMarket, heading) {
     <div class="chk-row"><label><input type="checkbox" id="llmData" ${LLM.withData ? "checked" : ""}
       onchange="llmDataToggle()"> 这一轮带上我的台账</label></div>
     ${llmSnapLine()}
-    ${withMarket ? marketPanelHtml(MARKET) : ""}
-    ${withMarket && (MARKET && marketAiTextSafe(MARKET)) ? `<div class="row-btn" style="margin-top:6px"><button class="btn gh" style="flex:1" onclick="marketCopyAi()">复制债市快照文本（aiText）</button></div>` : ""}
     ${llmHistoryHtml()}
     <div class="field" style="margin-top:10px"><textarea id="llmQ" rows="3" placeholder="接着上一轮问，或换个新问题">${esc(LLM.q)}</textarea></div>
     <div class="row-btn" style="margin-top:8px">
@@ -2823,20 +2559,6 @@ function renderLlmSheet() {
     </div>
     ${llmPanelHtml(true, "接着问")}`);
 }
-/** 宿主二：首页「债市行情」。v140 P2-A：看与问分离 —— 这里只放行情，
-    不再把对话框塞进同一个弹层。想问模型：复制问句 → 设置页「模型接入」（llmPanelHtml 那套）。
-    网页版本就没有模型桥，行情照显，问的那一侧在设置页给降级提示。 */
-function renderMarketSheet() {
-  openSheet(`<div class="sheet-t"><h3>债市行情</h3><button class="x" onclick="closeSheet()">✕</button></div>
-    <div id="mktHero">${marketHeroHtml()}</div>
-    ${(MARKET && marketAiTextSafe(MARKET)) ? `<div class="row-btn" style="margin-top:10px">
-      <button class="btn gh" style="flex:1" onclick="marketCopyAi()">复制债市快照（去「模型接入」问模型）</button>
-    </div>` : ""}
-    <div class="cap" style="padding:10px 0 0">这一页只看行情。想带着债市快照问模型：点上面复制，
-      再到「设置 → 模型接入」粘贴提问 —— 那里才有对话框，答案只回那一页。</div>`);
-}
-/** 发一轮。要发的话由调用方给：新问从输入框取，重试把上一轮那句原样再给一次。
-    顺序是「先闸门后动手」：额度到数就连一个字符都不该发出去，不是等请求做完才提示。 */
 function llmSend(text) {
   const b = llmBridge();
   if (!b) return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4200);
@@ -4446,27 +4168,8 @@ async function fetchRulesFeed(path) {
     return null;
   }
 }
-/* v100：读私有仓的债市晴雨表快照。与 fetchRulesFeed 同一套降级口径（复制第二份
-   取数代码就等于第二处鉴权与降级，迟早分叉）——唯一区别是多一道 validateMarket
-   整包校验：结构坏、方向符号打架、禁用词命中，都按「没有这份数据」处理。 */
-async function fetchMarket() {
-  try {
-    const info = await ghReq("GET", `${GH}/repos/${SYNC.owner}/${SYNC.repo}/contents/${MARKET_PATH}`);
-    if (!info || typeof info.content !== "string") return null;
-    const m = JSON.parse(b64ToUtf8(info.content));
-    const chk = validateMarket(m);
-    if (!chk.ok) {
-      console.warn(`债市快照校验未过（按无数据处理）：${chk.why}`);
-      return null;
-    }
-    return m;
-  } catch (e) {
-    console.warn(`债市快照 ${MARKET_PATH} 读取失败（不影响账本同步）：`, String(e).slice(0, 120));
-    return null;
-  }
-}
 /* ---------- v120：信息面线索的取数 / 缓存 / 刷新 / 接口开关 ----------
-   取数与 fetchMarket 同一条通道（ghReq + b64ToUtf8 + 整包校验），不复制第二套鉴权；
+   取数走 ghReq + b64ToUtf8 + 整包校验，不复制第二套鉴权；
    区别只有三处：路径 news.json、校验换 validateNews、以及**接口开关**。
    off 通道零请求；apk / anysearch 在网页端被 newsChannelAllowed 挡住，绝不偷偷发。 */
 async function fetchNews() {
@@ -4537,13 +4240,12 @@ function newsChannelSet(key) {
   const inApp = nativeFetchAvailable();
   if (!NW.newsChannelAllowed(key, { inApp })) {
     toast(inApp ? "该接口在当前环境不可用" : "该接口只在 App 内可用（本机直抓 / AnySearch 检索），网页端不可用", 3600);
-    marketPaint();
     return;
   }
   NEWS_ST.ch = key;
   try { localStorage.setItem(LS_NEWS_CH, key); } catch (e) { }
   if (key === "cloud" || key === "apk") newsRefresh({ force: true });
-  else { AY_ST.hasKey = ayHasKey(); marketPaint(); }
+  else { AY_ST.hasKey = ayHasKey(); }
 }
 
 /* ---------- v121 · S2：APK 内置信息面直抓 ----------
@@ -4589,28 +4291,6 @@ function nativeAnysearchFetch(query) {
         mode: "anysearch", anysearchQuery: String(query || "").slice(0, 120),
         anysearchTimeout: 20, anysearchMax: 5,
       }));
-    } catch (e) { clearTimeout(timer); finish({ ok: false, error: String(e) }); }
-  });
-}
-
-/* ---------- v126：债市晴雨表本机直抓（mode:"market"）----------
-   复用 NativeNav.fetch 那条桥，Python 侧调的是打进 APK 的同一份
-   navsources/market_weather.py（与云端 cron 生成 market.json 同源同判据）。
-   「更新此刻」点下去拿到的是那一刻现抓的官方曲线 —— 不再等云端 cron。
-   超时 120 秒（market_weather 各端点自带 25s×3 重试，实测 5~30 秒）。 */
-function nativeMarketFetch() {
-  return new Promise(resolve => {
-    if (!nativeFetchAvailable()) {
-      resolve({ ok: false, error: "网页版没有本机抓取，债市实时直抓用不了" });
-      return;
-    }
-    const id = "mk" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    let settled = false;
-    const finish = r => { if (settled) return; settled = true; delete _navDone[id]; resolve(r); };
-    const timer = setTimeout(() => finish({ ok: false, error: "债市实时抓取超时（120 秒）" }), 120000);
-    _navDone[id] = r => { clearTimeout(timer); finish(r); };
-    try {
-      window.NativeNav.fetch(id, JSON.stringify({ mode: "market" }));
     } catch (e) { clearTimeout(timer); finish({ ok: false, error: String(e) }); }
   });
 }
@@ -4939,7 +4619,6 @@ async function anysearchRun() {
   AY_ST.hasKey = ayHasKey();
   if (!AY_ST.hasKey) { toast("先在下面粘贴 AnySearch key（存在本机加密区）", 4200); }
   AY_ST.busy = true; AY_ST.phase = "loading"; AY_ST.err = "";
-  marketPaint();
   try {
     const r = await nativeAnysearchFetch(q);
     if (!r || !r.ok) throw new Error((r && r.error) || "本机检索没拿到结果");
@@ -4951,7 +4630,6 @@ async function anysearchRun() {
     AY_ST.phase = "err"; AY_ST.err = String((e && e.message) || e).slice(0, 140);
   } finally {
     AY_ST.busy = false; AY_ST.hasKey = ayHasKey();
-    marketPaint();
   }
 }
 
@@ -4976,10 +4654,9 @@ async function anysearchSetKey() {
     const r = await aixhubBridge("anysearchSet", [key], "AnySearch 密钥");
     key = null;                            /* 局部引用也不留（尽力而为） */
     AY_ST.hasKey = ayHasKey();
-    marketPaint();
     toast(r && r.ok ? "key 已存进本机加密区" : ((r && r.message) || "没存进去，这次没成功"), 3200);
   } catch (e) {
-    AY_ST.hasKey = ayHasKey(); marketPaint();
+    AY_ST.hasKey = ayHasKey();
     toast("保存失败：" + String(e), 3600);
   }
 }
@@ -4994,7 +4671,6 @@ function anysearchClearKey() {
   }
   try { window.NativeNav.anysearchClear(); } catch (e) { toast("清除失败：" + String(e), 3600); return; }
   AY_ST.hasKey = false; AY_PACK = null; AY_ST.phase = "idle"; AY_ST.err = "";
-  marketPaint();
   toast("已清除本机 AnySearch key", 2800);
 }
 
@@ -5006,7 +4682,7 @@ function newsRefresh(opts = {}) {
   const inApp = nativeFetchAvailable();
   const ch = NEWS_ST.ch;
   if (ch === "off" || !NW.newsChannelAllowed(ch, { inApp })) {
-    marketPaint(); return Promise.resolve(false);
+    return Promise.resolve(false);
   }
   if (ch === "anysearch") return Promise.resolve(false);   /* 检索只由 anysearchRun() 发 */
   if (_newsBusy) return _newsBusy;
@@ -5015,13 +4691,11 @@ function newsRefresh(opts = {}) {
     NEWS_ST.err = SYNC.owner || SYNC.repo
       ? "同步未就绪（缺令牌，或本机 App 还是旧壳）"
       : "未配置数据同步（设置 → 数据同步）";
-    marketPaint();
     return Promise.resolve(false);
   }
   /* 自动刷新走 TTL 节流；用户点「刷新线索 / 更新此刻」带 force 才真发一次。 */
   if (!opts.force && NEWS && Date.now() - (NEWS_ST.at || 0) < NEWS_TTL) return Promise.resolve(false);
   NEWS_ST.phase = "loading"; NEWS_ST.err = "";
-  marketPaint();
   _newsBusy = (async () => {
     try {
       let n;
@@ -5038,502 +4712,14 @@ function newsRefresh(opts = {}) {
       NEWS = n;
       NEWS_ST.phase = "ok"; NEWS_ST.err = ""; NEWS_ST.at = Date.now();
       newsCacheSave();
-      marketPaint();
       return true;
     } catch (e) {
       NEWS_ST.phase = "err";
       NEWS_ST.err = String((e && e.message) || e).slice(0, 140);
-      marketPaint();          /* 旧线索仍在，状态行说实话 */
       return false;
     } finally { _newsBusy = null; }
   })();
   return _newsBusy;
-}
-
-/* ---------- v107：债市快照刷新（缓存 / 自动 / 手动） ----------
-   三者共用 marketRefresh 一个出口 —— 复制第二份取数逻辑就等于第二处鉴权与降级口径，
-   这个项目已经在 fetchRulesFeed 上踩过一次（v83 Q5），不再犯第二遍。 */
-
-/** 读本机缓存。owner/repo 必须与当前配置一致 —— 换库之后旧库的行情不许借壳出现。
-    缓存也要过一遍 validateMarket：磁盘上的东西同样不可信。 */
-function marketCacheLoad() {
-  try {
-    const raw = localStorage.getItem(LS_MARKET);
-    if (!raw) return false;
-    const o = JSON.parse(raw);
-    if (!o || !o.m || o.owner !== SYNC.owner || o.repo !== SYNC.repo) return false;
-    const chk = validateMarket(o.m);
-    if (!chk.ok) { console.warn(`本机债市缓存校验未过，丢弃：${chk.why}`); return false; }
-    MARKET = o.m;
-    MARKET_ST.at = Number(o.at) || 0;
-    MARKET_ST.cached = true;
-    MARKET_ST.phase = "idle";
-    /* v126：来源随缓存恢复 —— 「本机直抓」的数据在下次打开时仍是直抓来的，
-       不能因为页面重开就变成「云端产物」。旧缓存没有 src 就按云端算（向后兼容）。 */
-    MARKET_ST.src = String(o.src || "cloud");
-    return true;
-  } catch (e) { return false; }
-}
-
-/** 写缓存。写失败（隐私模式 / 配额满）不影响这一轮的显示，静默跳过。 */
-function marketCacheSave() {
-  if (!MARKET) return;
-  try {
-    localStorage.setItem(LS_MARKET, JSON.stringify({
-      owner: SYNC.owner, repo: SYNC.repo, at: MARKET_ST.at, src: MARKET_ST.src || "cloud", m: MARKET,
-    }));
-  } catch (e) { }
-}
-
-/** 最近一个「已经收盘、曲线该发出来」的交易日。
-    今天若是交易日但还没到 17:00，当日曲线本来就还没出 —— 期望值退回上一交易日，
-    否则每个交易日白天都会误报「落后 1 天」。 */
-function marketExpectedAsOf(now = new Date()) {
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  const mins = now.getHours() * 60 + now.getMinutes();
-  if (isTradeDay(today) && mins >= 17 * 60) return today;
-  return prevTradeDay(today);
-}
-
-/** 落后几个交易日（0 = 跟得上）。asOf 不合法 / 日历读不到 → 空串，宁可不提示。 */
-function marketStaleText(m) {
-  const asOf = m && m.weather && m.weather.asOf;
-  if (!asOf) return "";
-  const want = marketExpectedAsOf();
-  if (!want || asOf >= want) return "";
-  const n = tradeDaysBetween(asOf, want);
-  if (!n) return "";
-  return `行情落后 ${n} 个交易日（云端每日 3 次更新，最近一次若在收盘前，当日曲线要等下一轮）`;
-}
-
-/** v130：交易日 17:00 前的「当日批次还没发」提示 —— 这不是落后，是数据源尚未出当日。
-    周末/节假日（今天不是交易日）不提示：上一交易日批次就是最新；
-    17:00 之后还没有当日数据则走 marketStaleText 的「落后 N 个交易日」。 */
-function marketPendingText(m, now = new Date()) {
-  const asOf = m && m.weather && m.weather.asOf;
-  if (!asOf) return "";
-  const today = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
-  if (asOf >= today || !isTradeDay(today)) return "";
-  const mins = now.getHours() * 60 + now.getMinutes();
-  if (mins >= 17 * 60) return "";
-  return `今日（${today.slice(5)}）批次预计约 17:00 发布 —— 现在点「更新」拿到的就是最新已发布批次（${asOf.slice(5)} 收盘）`;
-}
-
-/** 只重画「会变的那两块」：债市页的行情区 + 首页副标题。
-    不整页 renderMarketSheet —— 那会把用户正在输、还没发的对话框内容冲掉。 */
-function marketPaint() {
-  const hero = $("mktHero");
-  if (hero) hero.innerHTML = marketHeroHtml();
-  if ($("marketHint")) $("marketHint").textContent = marketHintText();
-}
-
-/* ---------- v116：此刻层的取数 ----------
-   为什么用 JSONP 而不是 fetch：东财这两个接口不返回 CORS 头，fetch 在网页版会被浏览器
-   拦下来；<script> 标签不受同源策略约束，所以网页版与 App 内同一套代码都能跑。
-   代价是只能 GET、回调名要自己管 —— 下面这段就是管这件事的全部。 */
-let _jsonpSeq = 0;
-function jsonpGet(urlOf, ms) {
-  return new Promise(resolve => {
-    const name = "__lvcb" + (++_jsonpSeq).toString(36);
-    const s = document.createElement("script");
-    let done = false;
-    const finish = r => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      /* 迟到的脚本仍可能执行（移除标签不保证取消已开始的加载），留个空函数接住 ——
-         否则 window 上那句「xxx is not a function」会变成一条页面错误。30 秒后再摘。 */
-      window[name] = () => { };
-      setTimeout(() => { try { delete window[name]; } catch (e) { } }, 30000);
-      if (s.parentNode) s.parentNode.removeChild(s);
-      resolve(r);
-    };
-    const timer = setTimeout(() => finish({ ok: false, why: `超时（${Math.round(ms / 1000)} 秒）` }), ms);
-    window[name] = data => finish({ ok: true, data });
-    s.onerror = () => finish({ ok: false, why: "连接失败（网络不通或被代理拦截）" });
-    s.async = true;
-    s.src = urlOf(name);
-    document.head.appendChild(s);
-  });
-}
-
-/**
- * 拉一次此刻层：两路并行（报价 10 项 + T 主力分时）。
- * 只有网络层失败才重试一次；「返回结构不对」不重试 —— 那是接口变了，再发一次也一样。
- * @param {{silent?: boolean}} [opts] silent=true 不弹 toast（自动刷新与合并刷新用）
- */
-function liveRefresh(opts = {}) {
-  if (_liveBusy) return _liveBusy;
-  const now = Date.now();
-  if (!opts.silent && LIVE_ST.lastTry && now - LIVE_ST.lastTry < LIVE_COOL) {
-    toast(`刚刚取过，${Math.ceil((LIVE_COOL - (now - LIVE_ST.lastTry)) / 1000)} 秒后再点`, 2400);
-    return Promise.resolve(false);
-  }
-  LIVE_ST.phase = "loading";
-  LIVE_ST.err = "";
-  LIVE_ST.lastTry = now;
-  marketPaint();
-  _liveBusy = (async () => {
-    try {
-      const once = () => Promise.all([
-        jsonpGet(n => LV.liveQuoteUrl(n), LIVE_TIMEOUT),
-        jsonpGet(n => LV.liveTrendUrl(n), LIVE_TIMEOUT),
-      ]);
-      let pair = await once();
-      if (!pair[0].ok) pair = await once();      /* 只对报价重试：分时缺了不影响主体 */
-      const [q, t] = pair;
-      if (!q.ok) throw new Error(q.why || "报价没取到");
-      const p = LV.liveParse(q.data);
-      if (!p.ok) throw new Error(p.why || "报价解析失败");
-      const tr = LV.liveTrendParse(t.ok ? t.data : null);
-      LIVE = { quotes: p.quotes, miss: p.miss, trend: tr.pts, at: Date.now() };
-      LIVE_ST.phase = "ok";
-      LIVE_ST.err = "";
-      LIVE_ST.at = LIVE.at;
-      LIVE_ST.miss = p.miss;
-      liveCacheSave();
-      marketPaint();
-      return true;
-    } catch (e) {
-      LIVE_ST.phase = "err";
-      LIVE_ST.err = String((e && e.message) || e).slice(0, 140);
-      marketPaint();
-      if (!opts.silent) toast(`此刻没取到：${LIVE_ST.err}`, 4200);
-      return false;
-    } finally { _liveBusy = null; }
-  })();
-  return _liveBusy;
-}
-
-/** v138：前台轮询此刻层。做到「像行情终端那样自己动」——但只在真的看得见时才动：
-    ① 页面在前台（visibilityState=visible，后台 JS 定时器会被系统冻结，强刷只是白烧流量）；
-    ② 债市页弹层确实开着且宿主就是 market（mktHero 是债市页独有节点，胜过 sheetOpen 的泛判断）；
-    ③ 距上次尝试已过 LIVE_TTL（与打开页时同一条闸，避免刚打开就被轮询再打一次）。
-    真正发请求交给 liveRefresh({silent:true}) —— 它自带 _liveBusy 防重入、冷却与失败留痕，
-    这里不另起网络栈、不改缓存、不碰日终层。失败静默：块里会写「这一次没取到」。 */
-function liveAutoPollTick() {
-  if (document.visibilityState !== "visible") return;
-  if (LLM.host !== "market" || !$("mktHero")) return;
-  if (Date.now() - (LIVE_ST.lastTry || 0) < LIVE_TTL) return;
-  liveRefresh({ silent: true });
-}
-
-/** 读本机缓存。校验不过就当没有 —— 磁盘上的东西同样不可信。 */
-function liveCacheLoad() {
-  try {
-    const raw = localStorage.getItem(LS_LIVE);
-    if (!raw) return false;
-    const o = LV.liveUnpack(JSON.parse(raw));
-    if (!o) { console.warn("此刻层缓存版本/结构不符，丢弃"); return false; }
-    LIVE = o;
-    LIVE_ST.at = o.at;
-    LIVE_ST.miss = o.miss || [];
-    LIVE_ST.phase = "idle";
-    return true;
-  } catch (e) { return false; }
-}
-function liveCacheSave() {
-  if (!LIVE) return;
-  try { localStorage.setItem(LS_LIVE, JSON.stringify(LV.livePack(LIVE, LIVE_ST.at || Date.now()))); } catch (e) { }
-}
-
-/* ---------- v119：指数日 K ---------- */
-
-/**
- * 拉两个指数的日 K（各 30 根，各一个请求）。
- * 不做重试：K 线是「锦上添花」的一段，失败就空着，下一次自动刷新再来 ——
- * 为了它把首屏拖住不值。失败也不弹 toast（silent 与手动都一样），
- * 原因直接显示在那一行灰字里，比三秒消失的 toast 有用。
- * @param {{silent?: boolean, force?: boolean}} [opts] force=true 绕过 TTL（用户点「更新此刻」）
- */
-function histRefresh(opts = {}) {
-  if (_histBusy) return _histBusy;
-  const now = Date.now();
-  if (!opts.force && HIST && now - (HIST_ST.at || 0) < HIST_TTL) return Promise.resolve(true);
-  HIST_ST.phase = "loading";
-  HIST_ST.err = "";
-  HIST_ST.lastTry = now;
-  _histBusy = (async () => {
-    const out = {};
-    let errs = [];
-    for (const k of LV.IDX_HIST_KEYS) {
-      const spec = LV.LIVE_QUOTES.find(q => q.key === k);
-      if (!spec) continue;
-      try {
-        const r = await jsonpGet(n => LV.liveKlineUrl(spec.secid, n), LIVE_TIMEOUT);
-        if (!r.ok) throw new Error(r.why || "请求失败");
-        const p = LV.liveKlineParse(r.data);
-        if (!p.ok) throw new Error(p.why || "解析失败");
-        out[k] = { ok: true, rows: p.rows, why: "" };
-      } catch (e) {
-        const msg = String((e && e.message) || e).slice(0, 100);
-        out[k] = { ok: false, rows: [], why: msg };
-        errs.push(spec.name);
-      }
-    }
-    /* 两个都挂了才算整体失败；挂一个还能显示另一个 —— 与此刻层同一个取舍 */
-    const anyOk = LV.IDX_HIST_KEYS.some(k => out[k] && out[k].ok);
-    if (!anyOk && !HIST) {
-      HIST_ST.phase = "err";
-      HIST_ST.err = errs.length ? `${errs.join("、")}未取到` : "未取到";
-    } else {
-      HIST = Object.assign({}, HIST || {}, out);
-      HIST_ST.phase = "ok";
-      HIST_ST.at = Date.now();
-      HIST_ST.err = errs.length ? `${errs.join("、")}未取到` : "";
-      histCacheSave();
-    }
-    marketPaint();
-    return anyOk;
-  })().finally(() => { _histBusy = null; });
-  return _histBusy;
-}
-
-/**
- * 渲染用：把「原始 K 线」和「此刻的指数点位」合起来算 5 日 / 20 日。
- * 之所以不在 histRefresh 里算：那时 LIVE 可能还没到（两条通道并行），
- * 算出来会少补今天那一根；放到渲染时，只要两者都有就一定是齐的。
- */
-function histView() {
-  if (!HIST) return null;
-  const td = today();
-  const out = {};
-  for (const k of LV.IDX_HIST_KEYS) {
-    const h = HIST[k];
-    if (!h || !h.ok || !Array.isArray(h.rows) || !h.rows.length) {
-      out[k] = { ok: false, why: (h && h.why) || "没有数据" };
-      continue;
-    }
-    const q = LIVE && LIVE.quotes ? LIVE.quotes[k] : null;
-    out[k] = LV.liveHistCalc(h.rows, {
-      today: td,
-      liveVal: q && isFinite(q.val) ? q.val : null,
-      isTrade: isTradeDay,
-    });
-  }
-  return out;
-}
-
-function histCacheLoad() {
-  try {
-    const raw = localStorage.getItem(LS_HIST);
-    if (!raw) return false;
-    const o = JSON.parse(raw);
-    if (!o || o.v !== LV.LIVE_VER || !o.rows) return false;
-    const clean = {};
-    for (const k of LV.IDX_HIST_KEYS) {
-      const h = o.rows[k];
-      if (!h || !h.ok || !Array.isArray(h.rows)) continue;
-      /* 只认白名单字段，且长度设上限 —— 防手改过的缓存塞进十万根 */
-      const rows = h.rows
-        .filter(r => r && /^\d{4}-\d{2}-\d{2}$/.test(String(r.date)) && isFinite(r.close))
-        .slice(-LV.HIST_BARS * 2)
-        .map(r => ({ date: String(r.date), close: Number(r.close) }));
-      if (rows.length >= 2) clean[k] = { ok: true, rows, why: "" };
-    }
-    if (!Object.keys(clean).length) return false;
-    HIST = clean;
-    HIST_ST.at = Number(o.at) || 0;
-    HIST_ST.phase = "idle";
-    return true;
-  } catch (e) { return false; }
-}
-function histCacheSave() {
-  if (!HIST) return;
-  try {
-    const rows = {};
-    for (const k of LV.IDX_HIST_KEYS) {
-      const h = HIST[k];
-      if (h && h.ok) rows[k] = { ok: true, rows: h.rows.slice(-LV.HIST_BARS), why: "" };
-    }
-    localStorage.setItem(LS_HIST, JSON.stringify({ v: LV.LIVE_VER, at: HIST_ST.at || Date.now(), rows }));
-  } catch (e) { }
-}
-
-/**
- * 拉一次宏观：三项并行，各自独立。一项坏了不影响另两项 ——
- * 与此刻层同一个取舍（10 个报价里挂一个不该全扔），理由也同一个：它们互相不依赖。
- * @param {{silent?: boolean}} [opts]
- */
-/* v141 P1-1：busy 去重 / 状态推进 / 失败保留旧值 交给统一装载器；
-   run 里只留「宏观专属」的取数与聚合，成功后自己写 MACRO（loader 约定
-   run 返回 undefined = 数据已自行 set）。onOk/onErr 承接重画与 toast。 */
-const macroLoader = createLoader({
-  state: MACRO_ST,
-  get: () => MACRO,
-  set: v => { MACRO = v; },
-  ttl: MACRO_TTL,
-  errSlice: 140,
-  toast: (msg, ms) => toast(msg, ms),
-  onOk: () => { macroCacheSave(); marketPaint(); },
-  onErr: () => { marketPaint(); },
-  run: async () => {
-    const rs = await Promise.all(MC.MACRO_ITEMS.map(
-      it => jsonpGet(n => MC.macroUrl(it, n), MACRO_TIMEOUT)));
-    /** @type {Record<string, any>} */
-    const out = {};
-    const whys = [];
-    for (let i = 0; i < MC.MACRO_ITEMS.length; i++) {
-      const it = MC.MACRO_ITEMS[i], r = rs[i];
-      if (!r.ok) {
-        out[it.key] = { key: it.key, ok: false, why: r.why || "没取到", series: [], latest: null, prev: null };
-        whys.push(`${it.key}：${r.why || "没取到"}`);
-        continue;
-      }
-      const p = MC.macroParse(r.data, it);
-      out[it.key] = p;
-      if (!p.ok) whys.push(`${it.key}：${p.why}`);
-    }
-    /* 三项全挂才算这一次失败；部分成功照收，缺的那项在块里自己说明原因。
-       部分成功时把原因写进 err（loader 成功路径不覆盖 err，这里显式带上）。 */
-    if (!MC.MACRO_ITEMS.some(it => out[it.key] && out[it.key].ok)) {
-      throw new Error(whys.join("；") || "三项都没取到");
-    }
-    MACRO = out;                                   /* run 自己 set（返回 undefined） */
-    MACRO_ST.err = whys.length ? whys.join("；") : "";
-  },
-});
-function macroRefresh(opts = {}) { return macroLoader.refresh(opts); }
-
-/** 读本机缓存。版本/来源不符就当没有 —— 与此刻层同一条规矩。 */
-function macroCacheLoad() {
-  try {
-    const raw = localStorage.getItem(LS_MACRO);
-    if (!raw) return false;
-    const o = JSON.parse(raw);
-    const items = MC.macroUnpack(o);
-    if (!items) { console.warn("宏观缓存版本/结构不符，丢弃"); return false; }
-    MACRO = items;
-    MACRO_ST.at = Number(o && o.at) || 0;
-    MACRO_ST.phase = "idle";
-    return true;
-  } catch (e) { return false; }
-}
-function macroCacheSave() {
-  if (!MACRO) return;
-  try { localStorage.setItem(LS_MACRO, JSON.stringify(MC.macroPack(MACRO, MACRO_ST.at || Date.now()))); } catch (e) { }
-}
-
-
-/**
- * v116：一颗按钮同时更新两层 —— 此刻层（东财直连）与日终层（私有仓快照）。
- * 两路并行，互不阻塞：日终层没配同步也不该挡住此刻层。
- * 播报只播此刻层的结果（主诉求）；日终层的成败由状态条自己写在脸上。
- */
-/** @param {{force?: boolean}} [opts] force=true 表示用户手动点的，日 K 绕过 15 分钟 TTL */
-async function marketRefreshAll(opts = {}) {
-  const liveP = liveRefresh({ silent: true });
-  /* v126：日终层在 App 内走本机直抓（mode:"market"）—— 没配数据同步的 App
-     也能点「更新此刻」拿到实时曲线；网页端仍守 syncCfgOk 闸。 */
-  const dayP = (nativeFetchAvailable() || syncCfgOk())
-    ? marketRefresh({ silent: true }) : Promise.resolve(false);
-  /* v118：宏观一起更新。它慢（月度数据）但不该被这颗「更新此刻」漏掉 ——
-     按钮上写的是「更新此刻」，用户的期待是「点一下把这一页的数都换成最新的」。 */
-  const macroP = macroRefresh({ silent: true });
-  /* v119：日 K 一起刷。这里的 force 跟着「更新此刻」走 —— 用户手动点的，就该真去拉一次；
-     自动刷新那条路（marketBoot 打开页面）不带 force，由 15 分钟 TTL 自己节流。 */
-  const histP = histRefresh({ silent: true, force: !!opts.force });
-  /* v120：线索一起刷。云端的「更新」点一下就该把这一页的数都换成最新的；
-     off 通道内部直接返回，不占请求。 */
-  const newsP = newsRefresh({ silent: true, force: !!opts.force });
-  const [liveOk, dayOk] = await Promise.all([liveP, dayP, macroP, histP, newsP]);
-  /* v126：债市直抓口径并入播报 —— 点「更新此刻」最关心的就是 33 格是不是新的。
-     本机直抓成功时明说「已实时抓取 · X 收盘」；云端产物不播（状态条有「本机更新」，
-     数据日期在卡片标题行）。两层播报合并成一句，不弹第二条把前一条顶掉。 */
-  const dayLive = dayOk && MARKET && MARKET_ST.src === "native"
-    ? ` · 债市已实时抓取（${MARKET.weather.asOf} 收盘）` : "";
-  if (liveOk && LIVE) {
-    const n = Object.keys(LIVE.quotes).length;
-    const total = LV.LIVE_QUOTES.length;
-    toast((n === total
-      ? `此刻已更新 · ${n}/${total} 项 · ${LV.liveTimeText(LIVE)}`
-      : `此刻已更新 · ${n}/${total} 项（${LV.liveMissText(LIVE)}）`) + dayLive, 3400);
-  } else if (dayLive) {
-    toast(`此刻这次没取到：${LIVE_ST.err}；${dayLive.replace(" · ", "")}`, 4600);
-  } else if (LIVE) {
-    toast(`此刻这次没取到：${LIVE_ST.err}；下面仍是 ${marketAgeText(LIVE_ST.at)}那次的数据`, 4600);
-  } else {
-    toast(`此刻这次没取到：${LIVE_ST.err}`, 4600);
-  }
-}
-
-/**
- * 拉一次最新快照。
- * @param {{silent?: boolean}} [opts] silent=true 时不弹 toast（自动刷新用）
- * @returns {Promise<boolean>} 是否拿到并通过校验
- */
-function marketRefresh(opts = {}) {
-  if (_mktBusy) return _mktBusy;
-  /* v126：App 内先走本机直抓（mode:"market"）—— 点「更新此刻」就是现抓那一刻的
-     官方曲线，不再等云端 cron（每日 3 跑 + GitHub 转发，日终层常常落后 1 个交易
-     日的「云端时点」）。直抓不依赖数据同步配置：没配令牌的 App 也能拿到实时行情。
-     直抓失败降级走云端 sync 产物（两层时点照旧，如实标注来源）。 */
-  const inApp = nativeFetchAvailable();
-  if (!inApp && !syncCfgOk()) {
-    MARKET_ST.phase = "err";
-    MARKET_ST.err = SYNC.owner || SYNC.repo
-      ? "同步未就绪（缺令牌，或本机 App 还是旧壳）"
-      : "未配置数据同步（设置 → 数据同步）";
-    marketPaint();
-    return Promise.resolve(false);
-  }
-  MARKET_ST.phase = "loading";
-  MARKET_ST.err = "";
-  marketPaint();
-  _mktBusy = (async () => {
-    try {
-      let m = null;
-      let src = "";
-      if (inApp) {
-        const r = await nativeMarketFetch();
-        if (r && r.ok && r.market) {
-          const chk = validateMarket(r.market);
-          if (chk.ok) { m = r.market; src = "native"; }
-          else console.warn(`本机直抓快照校验未过，降级云端：${chk.why}`);
-        }
-        /* 直抓没拿到且云端通道也不可用 → 把真实原因报出来，不吞成「没读到快照」 */
-        if (!m && !syncCfgOk()) throw new Error(String((r && r.error) || "本机直抓没拿到数据"));
-      }
-      if (!m) {
-        const cm = await fetchMarket();
-        if (!cm) throw new Error("没读到快照（文件不存在，或结构/符号/禁用词校验未过）");
-        m = cm;
-        src = "cloud";
-      }
-      MARKET = m;
-      MARKET_ST.phase = "ok";
-      MARKET_ST.err = "";
-      MARKET_ST.at = Date.now();
-      MARKET_ST.cached = false;
-      MARKET_ST.src = src;
-      marketCacheSave();
-      marketPaint();
-      return true;
-    } catch (e) {
-      MARKET_ST.phase = "err";
-      MARKET_ST.err = String((e && e.message) || e).slice(0, 140);
-      marketPaint();
-      if (!opts.silent) toast(`债市更新失败：${MARKET_ST.err}`, 3800);
-      return false;
-    } finally { _mktBusy = null; }
-  })();
-  return _mktBusy;
-}
-
-/** 启动时：先装缓存（有就立刻能看），再静默拉一次最新的。 */
-function marketBoot() {
-  marketCacheLoad();
-  /* v116：此刻层的缓存与数据同步无关 —— 没配 GitHub 同步也该能看上次那批行情。 */
-  liveCacheLoad();
-  /* v118：宏观同理，且只在打开债市页时才去拉新的（月度数据，启动就拉没有意义）。 */
-  macroCacheLoad();
-  /* v119：指数日 K。缓存里先拿旧的顶上，再按 15 分钟 TTL 决定要不要拉新的。 */
-  histCacheLoad();
-  /* v120：信息面线索。缓存先顶上；off 通道 newsRefresh 内部直接返回，不请求。 */
-  newsCacheLoad();
-  if (!syncCfgOk()) return;      /* 日终层没配同步就别白发一次必然失败的请求 */
-  marketRefresh({ silent: true });
-  newsRefresh({ silent: true });
 }
 
 /* 手动触发云端抓取（#延时对策，2026-09-16）：
@@ -6701,26 +5887,12 @@ async function syncPull(manual) {
        第二源只能补主源没补上的空白，读不到的那份自动不参与。 */
     const feed = await fetchRulesFeed(RULES_FEED_PATH);
     const offFeed = await fetchRulesFeed(OFFICIAL_FEED_PATH);
-    /* v100：债市快照与两份规则 feed 同一批取（都只读，都静默降级）。
-       MARKET 只进内存不进 DATA —— 进账本就会跟着整文件同步来回搬。 */
-    const mkt = await fetchMarket();
     DATA = Object.assign({ products: [], trades: [], settings: {} }, remote);
     let rulesStat = null;
     if (feed || offFeed) {
       rulesStat = applyRulesFeeds(DATA, [
         { name: "信披主源", feed }, { name: "官网第二源", feed: offFeed }]);
       RULES_QUOTES = rulesStat.quotes;      /* 只给展示层，绝不写进 DATA */
-    }
-    /* v107：这次整包同步若顺带拿到了债市快照，就把它记成「本机刚更新过」；
-       拿不到（404 / 校验没过 / 网络失败）**不清空手里那份** —— 旧行情仍然有效，
-       状态行会照实说「更新失败，下面仍是上次取到的数据」。 */
-    if (mkt) {
-      MARKET = mkt;
-      MARKET_ST.at = Date.now();
-      MARKET_ST.cached = false;
-      MARKET_ST.phase = "ok";
-      MARKET_ST.err = "";
-      marketCacheSave();
     }
     saveLocal();
     applyCalendarConfig();   /* 云端可能补了新的年份 / 截止时间 */
@@ -7559,7 +6731,7 @@ function llmRoute(id) {
 Object.assign(window, {
   addNav, aixhubCheckNow, aixhubLoginFlow, aixhubLogout, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
-  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, marketCopyAi, marketCopyTable, marketRefreshAll, newsChannelSet, newsRefresh, anysearchRun, anysearchSetKey, anysearchClearKey, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openDisc, openLinkAdd, openLlm, openMarket, openMonthly,
+  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, newsChannelSet, newsRefresh, anysearchRun, anysearchSetKey, anysearchClearKey, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openDisc, openLinkAdd, openLlm, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,
@@ -7579,10 +6751,9 @@ Object.assign(window, {
   /* 启动即做一次数据迁移：销售代码→产品代码、重复产品合并 */
   const migrated = migrateData();
   $("btnHide").textContent = DATA.settings.hideAmount ? "显示" : "隐藏";
-  /* v107：债市快照。先装本机缓存（有就立刻能看），再静默拉一次最新的。
-     它与下面那条 syncPull 各走各的：只拉 market.json 一个文件，
-     不 await、也不影响首屏 —— 谁先回来都不挡路。 */
-  marketBoot();
+  /* v120：信息面线索。缓存先顶上；配了数据同步再静默拉一次（原挂在债市启动通道里）。 */
+  newsCacheLoad();
+  if (syncCfgOk()) newsRefresh({ silent: true });
   renderHome(); renderSet();
   if (migrated) notifyMigrate();
   /* 上次手动抓取若在系统回收时还没跑完，启动后接着追踪（12 分钟上限自动兜底） */
@@ -7626,9 +6797,6 @@ Object.assign(window, {
       checkCloudUpdate(); renderNotify();
       /* App 回到前台：立刻按节流核对一次净值（切后台期间可能正好披露了新一天） */
       if (nativeFetchAvailable()) { try { window.__nativeAutoFetch(); } catch (e) { } }
-      /* v138：回到前台且债市页正开着，立刻补一次此刻层（仍过 LIVE_TTL 闸）——
-         后台那 30 秒定时器被冻结过，回来不该等着下一拍才更新。 */
-      liveAutoPollTick();
     } else if (DIRTY) {
       /* 正要进后台：抢一发。WebView 可能在后台被回收，这一发抢到的就是不掉的那笔。
          不 await —— 页面已经看不见了，成功与否由顶栏胶囊下次显示时说话。 */
@@ -7638,9 +6806,6 @@ Object.assign(window, {
   /* 胶囊上的「40 秒前 / 5 分前」是算出来的，不是事件驱动的：没有新事件时它也会旧，
      所以每分钟重画一次（纯本地，零网络请求）。 */
   setInterval(syncStateView, 60000);
-  /* v138：此刻层前台轮询。间隔 30 秒，但 liveAutoPollTick 内部三重闸门全过才会真发请求
-     （前台 + 债市页打开 + 过 TTL），其余情况零网络开销。 */
-  setInterval(liveAutoPollTick, LIVE_POLL_MS);
   /* 注册 Service Worker（仅 https / localhost 生效，file:// 下自动跳过）
      SW 是「外壳缓存优先」，新版本必须等新 SW 装上并接管才生效 ——
      否则用户会一直看到旧的 index.html / app.js，表现为「推了代码但页面没变」。
