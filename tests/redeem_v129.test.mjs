@@ -18,6 +18,8 @@ import {
   computePosition, sharesOn, settleNav, settleLedger, settleDateOf, hasAnyTrade,
 } from "../js/domain/position.js";
 import { monthReport } from "../js/domain/monthly.js";
+/* B9-T3：月报渲染层已搬到 js/ui/monthly-report.js，接线断言只换数据源。 */
+import { sourceOf } from "./support/web-source.mjs";
 
 const near = (a, b, tol = 0.01, msg = "") =>
   assert.ok(Math.abs(a - b) <= tol, `${msg} 期望 ${b}，实得 ${a}`);
@@ -143,7 +145,7 @@ test("接线：赎回表单锁 T 日、有全部赎回按钮、渲染走 settleL
     "交易记录与已实现清单必须读动态结算表");
   assert.match(app, /const totalRealized = all\.reduce\(\(s, r\) => s \+ r\.pos\.realized, 0\)/,
     "累计已实现必须与持仓计算同源");
-  assert.match(app, /settleLedger\(DATA\.products, DATA\.trades, td\)/,
+  assert.match(sourceOf("monthly-report"), /settleLedger\(DATA\.products, DATA\.trades, td\)/,
     "月报也要吃动态结算表");
   assert.match(pkg.scripts.test, /tests\/\*\.test\.mjs/,
     "npm test 走通配，磁盘目录即唯一清单");
