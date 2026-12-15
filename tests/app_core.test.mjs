@@ -1271,10 +1271,11 @@ test("npm test 与 CI 测试入口是单一来源：通配 tests/*.test.mjs", ()
   assert.match(ci, /run: npm test/, "CI 测试步必须直接调 npm test（单一来源）");
   /* 磁盘上确实有一批 *.test.mjs，且都被通配覆盖（同步 fs 扫描，纯本地零成本）。
      B4 按功能删减移除了 5 个 F14 专属测试文件（brief/report/trend×2/pubcal），
-     B5 再移除 7 个 F15 专属文件（market×2 / livebond / livepoll / markettable / macro / loader），下限随之下调；
+     B5 再移除 7 个 F15 专属文件（market×2 / livebond / livepoll / markettable / macro / loader），
+     B6 再移除 2 个 F16 专属文件（news / anysearch），下限随之下调；
      这里只守「不是空目录 / 通配没失效」，不是钉死历史文件数。 */
   const files = readdirSync(new URL("./", import.meta.url)).filter(x => x.endsWith(".test.mjs"));
-  assert.ok(files.length >= 29, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
+  assert.ok(files.length >= 27, `磁盘测试文件只有 ${files.length} 个，短到不对劲`);
 });
 
 /* ---- 模型接入（T3）的页面侧接线 ----
