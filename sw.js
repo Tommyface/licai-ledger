@@ -30,7 +30,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* B10-T1：收益计算纯函数簇（dateShift / annualNArr / navStats / sinceAnnual / lastNum） */
   "./js/domain/yield-calc.js",
   /* B10-T2：内联 SVG 双轴折线图（月报与产品详情共用） */
-  "./js/ui/svg-chart.js"];
+  "./js/ui/svg-chart.js",
+  /* B10-T3：App 更新链路（原生更新桥 + Release 检查） */
+  "./js/domain/app-update.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：

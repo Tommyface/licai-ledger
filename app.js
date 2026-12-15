@@ -74,6 +74,10 @@ import { matchShelf, shelfTags, shelfClass, agentBanks, hasAgents, groupedFields
 import { dateShift, annualNArr, navStats, sinceAnnual, lastNum } from "./js/domain/yield-calc.js";
 /* B10-T2：SVG 折线图拆到 js/ui；configureMonthlyView 仍由本文件注入同一个函数。 */
 import { svgChart } from "./js/ui/svg-chart.js";
+/* B10-T3：App 更新链路拆到 domain；回调适配行与 window 桥仍在本文件。 */
+import { checkApkUpdate, applyApkUpdate, renderUpdBox, maybeAutoUpdCheck, localApkVersion,
+  nativeUpdateAvailable, openUnknownSources, updDoneHandler, updProgHandler,
+  setUpdDeps, setUpdState } from "./js/domain/app-update.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -5056,155 +5060,11 @@ function flushDirty() {
    后者需要登录后的 Cookie，正是我们要绕开的那件事。
    ============================================================ */
 const LS_UPD = "licai.upd";
-/* 只缓存「上次查到的结论」，让设置页离线也能显示一行；包地址不进 localStorage
-   （API 直链每次都要带 Token 现取，存了反而容易拿过期链接去下） */
-let UPD = { at: 0, state: "", version: "", size: 0, text: "", canInstall: false };
-let _updInfo = null, _updChecking = false, _updBusy = false;
-const _updDone = {};
-try { const s = localStorage.getItem(LS_UPD); if (s) UPD = Object.assign(UPD, JSON.parse(s)); } catch (e) { }
-function saveUpd() { try { localStorage.setItem(LS_UPD, JSON.stringify(UPD)); } catch (e) { } }
-
-function nativeUpdateAvailable() {
-  try { return !!(window.NativeUpdate && typeof window.NativeUpdate.version === "function"); }
-  catch (e) { return false; }
-}
-/* 本机 APK 的 versionName（如 "1.0.205"）。拿不到就交空串或 "err:原因" 给判断层 ——
-   两种都要原样显示出来：v52 那次「检查更新失败」查不下去，就是因为这里把异常吞成了
-   空串，界面上只剩一句「本机 空」，谁也分不清是没桥、桥抛异常、还是包本身没版本号。 */
-function localApkVersion() {
-  if (!nativeUpdateAvailable()) return "";
-  try { return String(window.NativeUpdate.version() || ""); }
-  catch (e) { return "err:" + String((e && e.message) || e).slice(0, 60); }
-}
-window.__updDone = function (id, res) {
-  const f = _updDone[id]; if (!f) return;
-  delete _updDone[id]; f(res);
-};
+/* B10-T3：Java 回调适配层留 app.js —— handler 本体在 app-update.js，
+   私有仓 verify-web.sh 的 G2 按 window.__xxx = 在这里扫到（T0 迁移后的物理锚点）。 */
+window.__updDone = updDoneHandler;
 /* 下载进度：Java 边写文件边回调（不写 id —— 进度只影响显示，不该和结果抢队列） */
-window.__updProg = function (loaded, total) {
-  const box = $("updBox"); if (!box) return;
-  const pctTxt = total ? Math.min(100, Math.round(loaded / total * 100)) + "%" : "已下 " + Math.round(loaded / 1048576 * 10) / 10 + " MB";
-  box.innerHTML = `<div class="note b">正在下载更新包… <b>${esc(pctTxt)}</b><br><span class="muted">下载完会自动弹出系统安装页。</span></div>`;
-};
-function updBridge(method, args, label, ms) {
-  return new Promise(resolve => {
-    if (!nativeUpdateAvailable()) return resolve({ ok: false, message: (label || "更新") + "只在 Android App 内可用" });
-    const id = "u" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    let settled = false;
-    const finish = r => { if (settled) return; settled = true; delete _updDone[id]; resolve(r || { ok: false }); };
-    const timer = setTimeout(() => finish({ ok: false, message: (label || "更新") + "超时，请重试" }), ms || 30000);
-    _updDone[id] = r => { clearTimeout(timer); finish(r); };
-    try { window.NativeUpdate[method].apply(window.NativeUpdate, [id].concat(args)); }
-    catch (e) { clearTimeout(timer); finish({ ok: false, message: String(e) }); }
-  });
-}
-/* 能不能拉起安装页（Android 8+ 的「安装未知应用」授权） */
-function nativeCanInstall() {
-  if (!nativeUpdateAvailable()) return true;   /* 网页版走不到这里 */
-  try { return !!window.NativeUpdate.canInstall(); } catch (e) { return false; }
-}
-function openUnknownSources() {
-  try { window.NativeUpdate.openInstallSettings(); toast("请在列表里找到「理财台账」→ 允许安装未知应用", 5200); }
-  catch (e) { toast("打不开系统设置：" + String(e).slice(0, 80), 5200); }
-}
-/* 读私有仓最新的 Release。ghReq 复用同一条带 Token 的请求通道，
-   404（仓库还没发过 release）单独收成一句人话，别把 HTTP 原文甩给用户 */
-async function latestRelease(owner, repo) {
-  try {
-    const j = await ghReq("GET", GH + "/repos/" + encodeURIComponent(owner) + "/" + encodeURIComponent(repo) + "/releases/latest");
-    return readRelease(j);
-  } catch (e) {
-    const m = String(e && e.message || e);
-    if (/HTTP 404/.test(m)) return { ok: false, error: "仓库 " + owner + "/" + repo + " 还没有正式版 Release" };
-    if (/HTTP 401/.test(m)) return { ok: false, error: "Token 无效或已被吊销" };
-    if (/HTTP 403/.test(m)) return { ok: false, error: "Token 没有这个仓库的 Contents 读取权限" };
-    return { ok: false, error: m.slice(0, 120) };
-  }
-}
-async function checkApkUpdate(manual) {
-  if (!nativeUpdateAvailable()) { if (manual) toast("更新检查只在 Android App 内提供"); return; }
-  if (!syncCfgOk()) { if (manual) toast("先在上面配好 Token 才能检查更新", 4600); return; }
-  if (_updChecking) return;
-  _updChecking = true;
-  if (manual) renderUpdBox("正在检查…");
-  let info, verdict;
-  try {
-    info = await latestRelease(SYNC.owner, SYNC.repo);
-    verdict = updateVerdict(localApkVersion(), info);
-  } catch (e) {
-    info = { ok: false };
-    verdict = updateVerdict(localApkVersion(), { ok: false, error: String(e && e.message || e).slice(0, 120) });
-  }
-  _updChecking = false;
-  _updInfo = info && info.ok ? info : null;
-  UPD = { at: Date.now(), state: verdict.state, version: verdict.version, size: verdict.size,
-    text: verdict.text, canInstall: !!verdict.canInstall };
-  saveUpd();
-  renderUpdBox();
-  if (manual || verdict.state === "new") {
-    toast(verdict.state === "new" ? "有新包：" + verdict.version + "，在「数据同步」里更新" : verdict.text, 5200);
-  }
-  return verdict;
-}
-function applyApkUpdate() {
-  if (!_updInfo) { toast("先点一次「检查更新」拿包地址", 4200); return checkApkUpdate(true); }
-  if (!nativeCanInstall()) { toast("系统还没给「安装未知应用」权限，点下面的按钮去开启", 5600); renderUpdBox(); return; }
-  if (_updBusy) return;
-  _updBusy = true;
-  const total = _updInfo.size || 0;
-  const version = _updInfo.version, download = _updInfo.download;
-  const write = html => { const b = $("updBox"); if (b) b.innerHTML = html; };
-  /* 40MB 在移动网络下要走几分钟，弹层可能被用户关掉、甚至被 WebView 回收：
-     进度与结果都写向 updBox，但那个节点可能已经不在 —— write() 统一做判空。 */
-  write(`<div class="note b">正在下载 licai-ledger.apk…<br><span class="muted">约 ${(Math.round(total / 1048576 * 10) / 10) || "?"} MB，Token 由安装桥从本机加密区取，页面不传值。</span></div>`);
-  updBridge("install", [download], "下载", 600000).then(r => {
-    _updBusy = false;
-    if (r && r.ok) {
-      UPD = { at: Date.now(), state: "sent", version: version, size: total, text: "" };
-      saveUpd();
-      write(`<div class="note g">安装包已交给系统安装器（版本 ${esc(version)}）。<br>
-        <span class="muted">在安装页点「继续安装」即可，数据不会丢；同签名的包是覆盖安装。</span></div>`);
-      toast("请在系统安装页确认", 5200);
-    } else {
-      const msg = String((r && r.message) || "未知错误");
-      write(`<div class="note r">下载/安装失败：${esc(msg.slice(0, 160))}<br>
-        <span class="muted">常见原因：Token 权限不足、网络中断、或 release 里的包还没上传完。</span></div>
-        <div class="row-btn" style="margin-top:10px"><button class="btn gh" style="flex:1" onclick="checkApkUpdate(true)">重新检查</button></div>`);
-      toast("更新失败：" + msg.slice(0, 90), 5600);
-    }
-  });
-}
-/* 设置弹层里那行「App 更新」：只在 App 内出现，网页版整块不渲染 */
-function renderUpdBox(msg) {
-  const box = $("updBox"); if (!box) return;
-  const cur = localApkVersion();
-  if (msg) { box.innerHTML = `<div class="note b">${esc(msg)}</div>`; return; }
-  const st = UPD.state;
-  let line;
-  if (st === "new") line = `<div class="note r">${esc(UPD.text)}<br><span class="muted">更新是在本机覆盖安装，台账数据不会被动。</span></div>`;
-  else if (st === "sent") line = `<div class="note g">已把 ${esc(UPD.version || "新包")} 交给系统安装器。</div>`;
-  else if (st === "latest") line = `<div class="note g">${esc(UPD.text)}</div>`;
-  else if (st === "unknown") line = `<div class="note b">${esc(UPD.text || "还没检查过更新")}</div>`;
-  else line = `<div class="note">还没检查过更新${cur ? "（本机 " + esc(cur) + "）" : ""}。包只发在你自己的私有仓，需要 Token 才能取。</div>`;
-  const when = UPD.at ? `<div class="muted" style="margin-top:6px;font-size:12px">上次检查：${esc(stampOf(UPD.at))}</div>` : "";
-  const perm = (st === "new" && !nativeCanInstall())
-    ? `<div class="note r" style="margin-top:8px">系统还没允许本应用安装未知应用。<button class="btn gh" style="margin-top:6px;width:100%" onclick="openUnknownSources()">去系统设置开启</button></div>` : "";
-  box.innerHTML = `${line}${when}${perm}
-    <div class="row-btn" style="margin-top:10px">
-      <button class="btn gh" style="flex:1" onclick="checkApkUpdate(true)">检查更新</button>
-      ${(st === "new" || UPD.canInstall) ? `<button class="btn pri" style="flex:1" onclick="applyApkUpdate()">下载并安装${UPD.version ? " " + esc(UPD.version) : ""}</button>` : ""}
-    </div>`;
-}
-/* 静默自动检查：每台设备 12 小时最多一次，且只在 App 内。
-   为什么不每次打开都查：包地址在私有仓，一次检查 = 一次带 Token 的 API 调用，
-   而新版本一周也未必有一次；用户真要点的是「有新包」那个按钮，不是每次都问网络。 */
-function maybeAutoUpdCheck() {
-  if (!nativeUpdateAvailable()) return;
-  if (!syncCfgOk()) return;
-  if (UPD.state === "sent") return;   /* 装着新包的路上，别再提示 */
-  if (Date.now() - (Number(UPD.at) || 0) < 12 * 3600 * 1000) return;
-  setTimeout(() => { checkApkUpdate(false); }, 3000);
-}
+window.__updProg = updProgHandler;
 
 /* ============================================================
    提醒：新净值通知 + 抓取异常告警
@@ -5582,6 +5442,7 @@ async function importFullBackup() {
         const put = (k, v) => { if (v != null) try { localStorage.setItem(k, v); } catch (e) { } };
         put(LS_DATA, w.data); put(LS_SYNC, w.sync); put(LS_ST, w.st);
         put(LS_NOTIFY, w.notify); put(LS_MANUAL, w.manual); put(LS_UPD, w.upd);
+        setUpdState(w.upd);   /* B10-T3：UPD 状态搬进模块，备份恢复后同步一次 */
         Object.values(AIX_LS).forEach(k => put(k, (w.aix || {})[k] || ""));
         Object.values(LGM_LS).forEach(k => put(k, (w.lgm || {})[k] || ""));
         try { DATA = Object.assign({ products: [], trades: [], settings: {} }, JSON.parse(w.data)); } catch (e) { }
@@ -5624,6 +5485,15 @@ Object.assign(window, {
 });
 
 (function init() {
+  /* B10-T3：把 app 层依赖注进模块。箭头函数延迟取值，打断 app.js ↔ app-update.js 的隐式环；
+     跨 T4 时 ghReq 从本文件的函数声明换成 gh-proxy.js 的 import，这一行不必改。 */
+  setUpdDeps({
+    getGhReq: () => ghReq,
+    syncCfgOk: () => syncCfgOk(),
+    getSync: () => SYNC,
+    stampOf: (ms) => stampOf(ms),
+    GH,
+  });
   installSheetPopstate();   /* 弹层返回手势：监听跟着机制一起装，越早越好（B9-T1） */
   configureMonthlyView({ getData: () => DATA, getUI: () => UI, svgChart });   /* B9-T3：渲染层上下文注入 */
   loadLocal();

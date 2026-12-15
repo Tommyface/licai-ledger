@@ -8,8 +8,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-/* B9：内联 handler 的扫描面加上 js/ui/*.js；bridgedNames 与双向校验逻辑不动。 */
-import { uiSources } from "./support/web-source.mjs";
+/* B9：内联 handler 的扫描面加上 js/ui/*.js；B10-T3 起 app.js 闭包合并源也纳入扫描
+   （renderUpdBox 的 onclick 字面量跟着模块搬走）。bridgedNames 与双向校验逻辑不动。 */
+import { uiSources, webSource } from "./support/web-source.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = f => fs.readFileSync(path.join(root, f), "utf8");
@@ -50,14 +51,14 @@ const RETIRED_STUB_HANDLERS = new Set([
 ]);
 
 test("每个内联 onclick/oninput 入口都挂到了 window", () => {
-  const need = new Set([...inlineNames(app), ...inlineNames(html), ...uiSources().flatMap(s => [...inlineNames(s)])]);
+  const need = new Set([...inlineNames(webSource()), ...inlineNames(html), ...uiSources().flatMap(s => [...inlineNames(s)])]);
   const have = bridgedNames(app);
   const missing = [...need].filter(n => !have.has(n) && !RETIRED_STUB_HANDLERS.has(n));
   assert.deepEqual(missing, [], `这些内联入口没有 window 桥接，点击会 ReferenceError:\n  ${missing.join("\n  ")}`);
 });
 
 test("桥接清单里没有多余/拼错的名字", () => {
-  const need = new Set([...inlineNames(app), ...inlineNames(html), ...uiSources().flatMap(s => [...inlineNames(s)])]);
+  const need = new Set([...inlineNames(webSource()), ...inlineNames(html), ...uiSources().flatMap(s => [...inlineNames(s)])]);
   const have = bridgedNames(app);
   const extra = [...have].filter(n => !need.has(n));
   assert.deepEqual(extra, [], `桥接清单里有多余项（内联已不再引用，注意别是拼错了名字）:\n  ${extra.join("\n  ")}`);

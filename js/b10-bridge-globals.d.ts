@@ -1,0 +1,7 @@
+/* B10 类型声明：原生注入的 window 动态桥属性。
+   app.js 不在 jsconfig.json 的 include 里，函数拆进 js/ 后这些属性才进 tsc 视野。
+   这里只补类型，不产生任何运行时代码；桥的存在与否仍由各模块运行时探测。 */
+interface Window {
+  NativeUpdate?: any;
+  NativeNav?: any;
+}
