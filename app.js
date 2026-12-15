@@ -140,7 +140,7 @@ const LS_ANA = "licai.anaCache";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v142";
+const APP_VER = "v143";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -7657,35 +7657,6 @@ async function checkCloudUpdate() {
 /* ============================================================
    备份 / 恢复 / 清空
    ============================================================ */
-function exportJSON() {
-  const blob = new Blob([JSON.stringify(DATA, null, 2)], { type: "application/json" });
-  const a = document.createElement("a");
-  const url = URL.createObjectURL(blob);
-  a.href = url;
-  a.download = `理财台账备份_${today()}.json`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);   /* v32 P2：下载启动后再回收，防内存滞留 */
-  toast("已导出备份");
-}
-function importJSON() {
-  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".json";
-  inp.onchange = () => {
-    const f = inp.files[0]; if (!f) return;
-    const rd = new FileReader();
-    rd.onload = () => {
-      try {
-        const o = JSON.parse(rd.result);
-        if (!o.products) throw new Error("格式不对");
-        if (!confirm("导入将覆盖当前本地数据，确定？")) return;
-        DATA = Object.assign({ products: [], trades: [], settings: {} }, o);
-        applyCalendarConfig();
-        saveLocal(); renderHome(); renderTrade(); renderProd(); renderSet(); toast("已导入");
-      } catch (e) { toast("导入失败：" + e.message); }
-    };
-    rd.readAsText(f);
-  };
-  inp.click();
-}
 function clearAll() {
   if (!confirm("将清空本机全部产品与交易数据（云端不受影响），确定？")) return;
   DATA = { products: [], trades: [], settings: { hideAmount: false } };
@@ -8969,7 +8940,7 @@ Object.assign(window, {
   briefSearchOff, briefSearchOffRetry, trendInfoRefresh,
   addNav, aixhubCheckNow, aixhubLoginFlow, aixhubLogout, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
   clearAnaCache, clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
-  exportFullBackup, exportJSON, go, importFullBackup, importJSON, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, marketCopyAi, marketCopyTable, marketRefreshAll, newsChannelSet, newsRefresh, anysearchRun, anysearchSetKey, anysearchClearKey, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openAna, openAnaIndex, openDisc, openLinkAdd, openLlm, openMarket, openMonthly,
+  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, marketCopyAi, marketCopyTable, marketRefreshAll, newsChannelSet, newsRefresh, anysearchRun, anysearchSetKey, anysearchClearKey, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openAna, openAnaIndex, openDisc, openLinkAdd, openLlm, openMarket, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshAna, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,

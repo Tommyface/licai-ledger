@@ -148,6 +148,6 @@ test("桥口径：OWNERS 出口归属 —— 三槽走 NativeNav、LLM 走 LlmBr
 test("UI 接线：index.html 两个新按钮 + handlers 双向桥接块", () => {
   assert.ok(html.includes('onclick="exportFullBackup()"'), "index.html 缺导出全量备份按钮");
   assert.ok(html.includes('onclick="importFullBackup()"'), "index.html 缺导入全量备份按钮");
-  const m = app.match(/exportFullBackup, exportJSON, go, importFullBackup, importJSON/);
+  const m = app.match(/exportFullBackup, go, importFullBackup/);
   assert.ok(m, "window 桥接块没挂 exportFullBackup/importFullBackup");
 });
