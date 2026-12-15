@@ -87,25 +87,45 @@ test("净值滞后按交易日计，长假不误报", () => {
   assert.equal(navLagTradingDays("2026-10-12", "2026-10-09"), 0, "未来日期不倒扣");
 });
 
+/* 2027 年（国办发明电〔2026〕10号）：春节 2/5~2/13 连休 9 天，1/31、2/14 两个周日调休上班 */
+test("2027 年节假日：春节连休与调休上班", () => {
+  resetCalendar();
+  assert.equal(isYearConfigured(2027), true);
+  assert.equal(isTradeDay("2027-01-01"), false, "元旦");
+  assert.equal(isTradeDay("2027-02-04"), true, "除夕前一天");
+  assert.equal(isTradeDay("2027-02-05"), false, "除夕");
+  assert.equal(isTradeDay("2027-02-13"), false, "春节最后一天");
+  assert.equal(isTradeDay("2027-01-31"), true, "1-31 周日调休上班");
+  assert.equal(isTradeDay("2027-02-14"), true, "2-14 周日调休上班");
+  assert.equal(isTradeDay("2027-05-08"), true, "5-8 周六调休上班");
+  assert.equal(isTradeDay("2027-06-09"), false, "端午");
+  assert.equal(isTradeDay("2027-09-15"), false, "中秋");
+  assert.equal(isTradeDay("2027-09-26"), true, "9-26 周日调休上班");
+  assert.equal(isTradeDay("2027-10-01"), false, "国庆");
+  assert.equal(isTradeDay("2027-10-09"), true, "10-9 周六调休上班");
+  assert.equal(nextTradeDay("2027-01-29"), "2027-01-31", "春节前最后一个交易日连到调休周日");
+  assert.equal(nextTradeDay("2027-02-04"), "2027-02-14", "除夕当天 → 调休的 2-14");
+});
+
 test("未配置年份：降级为周一至周五，并在结果里标出来", () => {
   resetCalendar();
-  assert.equal(isYearConfigured(2027), false);
-  assert.deepEqual(calendarYears(), [2025, 2026]);
-  const r = suggestTradeDates("2027-01-01", new Date(2026, 11, 20, 10, 0));
-  assert.deepEqual(r.unknownYears, ["2027"], "界面据此提示「按估算推算」");
-  assert.equal(isTradeDay("2027-01-01"), true, "未配置时 1 月 1 日按周五估算（会提示补充日历）");
+  assert.equal(isYearConfigured(2028), false);
+  assert.deepEqual(calendarYears(), [2025, 2026, 2027]);
+  const r = suggestTradeDates("2028-01-03", new Date(2027, 11, 20, 10, 0));
+  assert.deepEqual(r.unknownYears, ["2028"], "界面据此提示「按估算推算」");
+  assert.equal(isTradeDay("2028-01-03"), true, "未配置时 1 月 3 日按周一估算（会提示补充日历）");
 });
 
 test("日历与截止时间可被数据文件覆盖", () => {
   resetCalendar();
   const ok = configureCalendar({
-    years: { "2027": { holidays: ["2027-01-01"], workdays: ["2027-01-09"] } },
+    years: { "2028": { holidays: ["2028-01-01"], workdays: ["2028-01-09"] } },
     cutoffs: { _default: "16:00", bob: "15:30" },
   });
   assert.equal(ok, true);
-  assert.equal(isTradeDay("2027-01-01"), false, "2027-01-01 配置为假日");
-  assert.equal(isTradeDay("2027-01-09"), true, "周六调休");
-  assert.equal(isYearConfigured(2027), true);
+  assert.equal(isTradeDay("2028-01-01"), false, "2028-01-01 配置为假日");
+  assert.equal(isTradeDay("2028-01-09"), true, "周六调休");
+  assert.equal(isYearConfigured(2028), true);
 
   const at1540 = new Date(2026, 9, 30, 15, 40);
   const other = suggestTradeDates("2026-10-30", at1540, "xyz");
@@ -114,7 +134,7 @@ test("日历与截止时间可被数据文件覆盖", () => {
   assert.equal(bob.applyDate, "2026-11-02", "16:30 已到北银截止，顺延");
 
   resetCalendar();
-  assert.equal(isYearConfigured(2027), false);
+  assert.equal(isYearConfigured(2028), false);
 });
 
 /* 上面最后一个断言反过来验证「默认 15:00」：16:00 覆盖下 15:30 不该顺延 */

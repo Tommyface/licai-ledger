@@ -446,7 +446,7 @@ export function liveHistHtml(hist, opts = {}) {
 
 /**
  * 整块 HTML。live 为 null（没取过）→ 只给一句「还没取过」+ 入口提示，不画空格子。
- * @param {object|null} live
+ * @param {{at?: number, quotes?: Record<string, any>, miss?: string[], trend?: any[]}|null} live
  * @param {{now?:number, phase?:{id:string,label:string}, ageText?:string, busy?:boolean, err?:string, hist?:Object, histErr?:string}} opts
  */
 export function liveBlockHtml(live, opts = {}) {

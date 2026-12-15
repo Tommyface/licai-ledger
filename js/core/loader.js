@@ -24,15 +24,15 @@ export function makeState(init = {}) {
 /**
  * 建一个装载器。
  * @param {{
- *   state: object,
- *   get: function(): any,
- *   set: function(any): void,
+ *   state: Record<string, any>,
+ *   get: () => any,
+ *   set: (v: any) => void,
  *   ttl: number,
- *   run: function(any): Promise<any>,
- *   onOk?: function(): void,
- *   onErr?: function(string): void,
+ *   run: (opts: any) => Promise<any>,
+ *   onOk?: () => void,
+ *   onErr?: (err: string) => void,
  *   errSlice?: number,
- *   toast?: function(string, number): void,
+ *   toast?: (msg: string, ms: number) => void,
  * }} cfg
  */
 export function createLoader(cfg) {
@@ -40,7 +40,8 @@ export function createLoader(cfg) {
   const onOk = cfg.onOk || (() => {});
   const onErr = cfg.onErr || (() => {});
   const errSlice = cfg.errSlice || 140;
-  let busy = null;   // 在途 promise；连点复用同一个
+  /** @type {Promise<boolean>|null} 在途 promise；连点复用同一个 */
+  let busy = null;
 
   /* 是否该刷：没有数据，或距上次尝试已过 TTL。
      用 lastTry 而非 at 判 TTL —— 与其刻层一致：失败后一段时间内不反复重试。 */
@@ -48,7 +49,11 @@ export function createLoader(cfg) {
     return !get() || (now - (state.lastTry || 0)) > ttl;
   }
 
-  /* 取一次。busy 去重；成功推 ok/at、失败推 err 但**不清数据**；两路都回调副作用。 */
+  /**
+   * 取一次。busy 去重；成功推 ok/at、失败推 err 但**不清数据**；两路都回调副作用。
+   * @param {Record<string, any>} [opts]
+   * @returns {Promise<boolean>}
+   */
   function refresh(opts = {}) {
     if (busy) return busy;
     state.phase = "loading";

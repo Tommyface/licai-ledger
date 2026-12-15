@@ -205,8 +205,8 @@ function numOr(v, dp, suffix) {
 
 /**
  * 组合块。
- * @param {Array<object>} items 每只的事实（见 app.js 的 briefItems()）
- * @param {{ tier?: string, hide?: boolean, today?: string, totals?: object }} opts
+ * @param {Array<Record<string, any>>} items 每只的事实（见 app.js 的 briefItems()）
+ * @param {{ tier?: string, hide?: boolean, today?: string, totals?: Record<string, any> }} opts
  */
 export function briefPortfolioBlock(items, opts) {
   const o = opts || {};
@@ -255,8 +255,8 @@ export function briefPortfolioBlock(items, opts) {
 
 /**
  * 单只块。用于「体检页点这一只做研判」—— 比组合块多了体检结论与净值指标。
- * @param {object} it
- * @param {{ hide?: boolean, today?: string, checks?: Array<object> }} opts
+ * @param {Record<string, any>} it
+ * @param {{ hide?: boolean, today?: string, checks?: Array<Record<string, any>> }} opts
  */
 export function briefProductBlock(it, opts) {
   const o = opts || {};
@@ -474,7 +474,7 @@ function fnv1a(str) {
  * 数据指纹：什么变了才需要重算。
  * 组成 = 目标 + 每只的「id + 最新净值 + 净值日」+ 债市 asOf + 信息面三路时点 + 档位 + 提示词版本。
  * ★ 刻意不含金额与份额：开关「隐藏金额」不该让结论作废（与 anaFingerprint 同一条理由）。
- * @param {{ target?: {kind?:string,id?:string}, items?: Array<object>, marketAsOf?: string,
+ * @param {{ target?: {kind?:string,id?:string}, items?: Array<Record<string, any>>, marketAsOf?: string,
  *   newsAsOf?: string, fundingAsOf?: string, ayAt?: string,
  *   tier?: string, ver?: string }} q
  */
@@ -633,7 +633,7 @@ const BASK_CLASS = { ledger: "bf-b-ledger", check: "bf-b-check", market: "bf-b-m
 /**
  * 研判卡。**所有进入 HTML 的文本都过 esc** —— 模型输出是不可信输入，
  * 它完全可能回一段带尖括号的"结论"。
- * @param {object} b normBrief 出来的 brief
+ * @param {Record<string, any>} b normBrief 出来的 brief
  * @param {{ at?: number, atText?: string, chars?: number, tier?: string, dropped?: any, stale?: string, ms?: number }} [opts]
  */
 export function briefCardHtml(b, opts) {
@@ -712,7 +712,7 @@ export function briefEmptyHtml(reason) {
  * 为什么不直接把原始 JSON 塞进上文：追问区会把上文原样画出来（llmHistoryHtml），
  * 一段 {"verdict":"watch",...} 铺在屏幕上既难读又占半屏，而读者要的信息其实只有四五句。
  * 摘要长度上限 1200 字：够模型接得上话，又不至于把上文预算（8000 字）一口吃光。
- * @param {object} b normBrief 出来的 brief
+ * @param {Record<string, any>} b normBrief 出来的 brief
  */
 export function briefSummaryText(b) {
   const x = b || {};
@@ -942,7 +942,7 @@ function reportGapsHtml(gaps) {
  *   这就是 P0 的核心：模型挂了，两张表还在。v109 那种「等 90 秒什么都没有」
  *   不是因为模型慢，是因为页面把「有没有结论」当成了「要不要画东西」。
  *
- * @param {{ facts?: any, rep?: object|null, atText?: string, chars?: number, ms?: number,
+ * @param {{ facts?: any, rep?: Record<string, any>|null, atText?: string, chars?: number, ms?: number,
  *   stale?: string, tier?: string, audit?: any, dropped?: any, placeholderHtml?: string }} opts
  */
 export function reportCardHtml(opts) {
@@ -1010,7 +1010,7 @@ export function reportCardHtml(opts) {
 /**
  * 研报 → 一段人可读的摘要，喂给「追问」的上文。
  * 与 briefSummaryText 同一用途、不同结构：那边是条目，这边是段落。
- * @param {object} rep
+ * @param {Record<string, any>} rep
  */
 export function reportSummaryText(rep) {
   const r = rep || {};

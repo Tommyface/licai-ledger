@@ -128,6 +128,19 @@ test("L-7 视图引用稳定：state 对象身份在刷新前后不变", () => {
   });
 });
 
+test("L-9 部分成功：run 写进 state.err 的原因，成功路径不得清掉", () => {
+  /* v141 迁移 MACRO 时依赖的约定：三项里缺一项算成功（phase=ok），
+     但缺的原因写在 state.err 上，界面状态行要显示它。loader 开头 loading 时清过 err，
+     成功路径绝不能再用空串盖一遍 —— 否则「部分成功」与「全成功」在界面上无法区分。 */
+  const state = makeState();
+  const m = make({ state, run: async () => { state.err = "PPI：解析失败"; return undefined; } });
+  return m.loader.refresh({ silent: true }).then(ok => {
+    assert.equal(ok, true);
+    assert.equal(state.phase, "ok");
+    assert.equal(state.err, "PPI：解析失败", "部分成功的原因必须保留");
+  });
+});
+
 /* ---------- 接线守卫：样板（MACRO）确实迁到了 loader ----------
    骨架本身测对了还不够 —— 得钉住 app.js 真的用它，否则下次改回手写八件套
    测试照样全绿。这条就是 P1-1 的「活证据」。 */
