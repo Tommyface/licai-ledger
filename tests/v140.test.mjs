@@ -1,5 +1,4 @@
 /* v140 · P1 + P2 入口设计详细方案专项回归
-   P1-3 持仓分析选择页规则说明
    P1-4 首页 AI 研判一级入口（openBriefPortfolio，不内联 openBrief）
    P1-5 研判弹层研报/走势切换（briefSwitchMode，导出清单 + segmented）
    P2-A 债市弹层去对话框（只行情 + 复制问句）
@@ -23,14 +22,6 @@ function body(fn) {
 }
 
 /* ---------- P1 ---------- */
-test("P1-3 持仓分析选择页：规则说明在最前", () => {
-  const b = body("openAnaIndex");
-  const note = b.indexOf("只有<b>一只</b>产品时直接进入分析");
-  const old = b.indexOf("体检是<b>一只一只</b>判的");
-  assert.ok(note > 0, "缺「一只直达、多只先选」规则说明");
-  assert.ok(old > note, "规则说明应排在原有说明之前");
-});
-
 test("P1-4 首页第 4 行 AI 研判一级入口，调已导出函数", () => {
   assert.ok(home.includes("<b>AI 研判</b>"), "首页缺 AI 研判入口");
   assert.ok(/onclick="openBriefPortfolio\(\)"/.test(home), "AI 研判入口未调 openBriefPortfolio");

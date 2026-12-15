@@ -859,13 +859,6 @@ details.card:not([open]) > summary{margin-bottom:0}
         <div class="tx"><b>债市行情</b></div>
         <button class="go" onclick="event.stopPropagation();openMarket()">查看</button>
       </div>
-      <!-- v63：体检的台账页入口。放整行而不是产品名后面挂个小链接 ——
-           它是「组合级」的动作（选一只来查），跟资产月报、交易中心是同一层。 -->
-      <div class="entry slim" onclick="openAnaIndex()">
-        <div class="ic">析</div>
-        <div class="tx"><b>持仓分析</b></div>
-        <button class="go" onclick="event.stopPropagation();openAnaIndex()">查看</button>
-      </div>
       <!-- v140 P1-4：AI 研判提为首页一级入口。用已导出的 openBriefPortfolio（组合研报），
            不内联 openBrief —— 后者按设计不在 window 导出清单（handlers 双向校验会报）。 -->
       <div class="entry slim" onclick="openBriefPortfolio()">
@@ -960,13 +953,6 @@ details.card:not([open]) > summary{margin-bottom:0}
         </div>
       </summary>
       <div id="prodList"></div>
-      <!-- v63：交易中心的体检入口，跟台账页那行是同一个落点（openAnaIndex）。
-           放在「我的产品」这张卡里：体检判的就是产品列表 + 净值 + 披露三处数据齐不齐。 -->
-      <div class="entry" onclick="openAnaIndex()">
-        <div class="ic">析</div>
-        <div class="tx"><b>持仓分析</b></div>
-        <button class="go" onclick="event.stopPropagation();openAnaIndex()">查看</button>
-      </div>
     </details>
     <details class="card" open>
       <summary class="card-t"><h2>净值数据</h2><span class="hint">点产品名查看/补录净值</span></summary>
