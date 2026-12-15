@@ -285,11 +285,7 @@ test("v94：产品详情有基准一节，没抓到也显示「未披露」", ()
     "出处档位标签必须走 benchViaLabel 一份口径");
 });
 
-test("v94：AI 快照带上基准三件（白名单在 llm.js，app.js 只供字段）", () => {
-  assert.ok(app.includes("benchmark: p.benchmark || \"\", benchRule: p.benchRule || \"\","),
-    "llmSnapItems 没供基准字段 —— 模型分析产品就没有对标依据");
-  assert.ok(app.includes("benchVia: benchViaLabel((p.benchSrc && p.benchSrc.via) || \"\")"),
-    "快照出处档位必须走 benchViaLabel");
+test("v94：基准三件在 llm.js 的快照白名单里（F13 UI 已下线，app.js 不再供字段）", () => {
   const llm = read("js/domain/llm.js");
   assert.ok(llm.includes('"基准 " + (oneLine(it.benchmark, 90) || "未披露")'),
     "快照白名单没有基准行（或没写「未披露」降级）");

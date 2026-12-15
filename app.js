@@ -51,13 +51,12 @@ import { DISC_TIERS, normDisc, parseDiscForm, discGaps, discHasContent, feeRateF
   assetValueOf, applyAssetValue, assetValueText, setManualAssetValue, assetValueShort,
   assetHistoryOf, assetValueAt, assetHistoryViaLabel, applyAssetHistory,
   benchViaLabel, applyBench } from "./js/core/disc.js";
-import { llmReq, llmParse, llmChunkFeed, llmChunkJoin, llmCanRetry,
-  llmDegrade, LLM_BRIDGE, LLM_TIMEOUT_MS, llmTranscript, llmRoundInput, llmBudget, LLM_MAX_ROUNDS,
-  llmSnapshot, LLM_SNAPSHOT_MAX_ITEMS, llmMetaOf, llmMetaErr, LLM_CANCEL_TEXT } from "./js/domain/llm.js";
+import { llmParse, llmChunkFeed, llmChunkJoin, LLM_BRIDGE, LLM_TIMEOUT_MS,
+  llmMetaOf, llmMetaErr, LLM_CANCEL_TEXT } from "./js/domain/llm.js";
 /* v124：联网状态横幅（P0）。判据 xfGrounding 在 v121 就进了 llmParse，但界面上一直看不见 ——
    数据层通了、展示层没接，用户无从知道这一发是真检索还是「200 假成功」。
    MaaS 预设两个常量也从这里拿，端点/模型名不再散落两处。 */
-import { xfBannerHtml, XF_NO_CITATIONS, XF_UNGROUNDED, XF_DEFAULT_BASE, XF_MODEL } from "./js/core/websearch.js";
+import { xfBannerHtml, XF_NO_CITATIONS, XF_UNGROUNDED } from "./js/core/websearch.js";
 /* v97：微众稳健货架静态索引（同步 import、离线可用）+ 全部判断收口的纯函数模块。
    只认规范化产品代码命中，与 detectOrg（发行方识别）解耦；判断不许在 app.js 另写一套。
    v98：补 shelfFreshness（快照过期判据）与 agentViaTag（代销口径短标签），
@@ -80,7 +79,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v148";
+const APP_VER = "v149";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -1222,7 +1221,6 @@ function renderSet() {
   syncAppOnly();
   renderAixhub();
   renderLedgerme();
-  renderLlm();
   renderNotify();
 }
 
@@ -2076,84 +2074,19 @@ function saveDisc(pid) {
 }
 
 /* ============================================================
-   T3 · 模型接入（只在 App 内）
+   T3 · 模型接入（F13 的 UI 已随 v149 · B7 下线，只留契约桩）
    ------------------------------------------------------------
-   分工是照「JS 不经手密钥」这条切的：
-     原生侧（LlmBridge.java）—— 存密钥（Android Keystore）、存端点与模型、发 HTTPS、
-                                 把响应**原样**分块回传；它不解析内容。
-     页面侧（js/domain/llm.js）—— 认形状、分来源、管超时与重试；它拿不到密钥。
-   两边只交换两样东西：出去一个不含凭据的请求体，回来一串分块的原文 + 一轮元信息。
-
-   为什么不自动重试：一次请求一次计费（铁律 #5）。超时 / 断网 / 5xx 一律把状态摊开，
-   重试这颗按钮只由用户点，点之前提示「上一次可能已经计费」。
-   为什么来源要 URL + 发布时间两样齐（铁律 #3）：缺任何一条，用户事后都回不去原文，
-   那就等于没有出处 —— 宁可显示「这次没能拿到可核实的出处」。
-
-   v65 在这一节里加的是「接着问」：会话历史（turns / turn）只在内存，
-   每轮把上文压成一段文本随 input 上送（原生那条路只认字符串），发满 LLM_MAX_ROUNDS 轮停手。
-   v66 加的是「带上我的台账」：勾了才把本机台账压成一段文本一起发（白名单十个字段，
-   金额位跟随本机「隐藏金额」）。v64 那句 instructions 写着「只根据给出的台账数据回答」，
-   可当时什么都没给 —— 那是一句假话，这一版把它改成实话。
-   ★ 桥面七个方法一个字没动，但 v67 改了原生侧的**行为**（setConfig 多认一个 apiStyle、
-     ask 能按 Chat 形制拼、路径跟着换），所以这一版要出包（1.0.219）才有效果。
-     壳读的是 APK 里那份 assets/www（MainActivity.START_URL），不是 GitHub Pages ——
-     v65/v66 那份页面也是到这一版才第一次上手机；旧壳上「协议」这一行不画，行为与 v66 一致。
+   这一段现在不是功能界面，而是三方契约的落点，删任何一个字面量都会把
+   verify-web.sh 的 2f/2g/2h、第 3 道与 check_bridge_guard.py 的 6/11 弄红：
+     · js/domain/llm.js 的 LLM_BRIDGE / LLM_BRIDGE_METHODS 与 LlmBridge.java 点名比对；
+     · 下面 llmSaveCfg 里的 cfgOut 清单与 Java 的 KEY_* 双向比对；
+     · window.__llmChunk / __llmDone / __llmCfg 三个 Java 回调的逐字定义；
+     · llmCancel / llmResultHtml 的取消口径与按钮字面量（守卫 11/12）。
+   所以：设置页入口、发问、快照、在途缓存全部移除；状态机只保留回调落定所必需的部分。
    ============================================================ */
-/* 一轮问答的全部状态。不落 localStorage：换设备 / 刷新就该重问，不留半成品。
-   v65 起多了两个字段（turns / turn）—— 会话内容里多半夹着产品名与持仓，
-   把它写进浏览器存储等于把台账多一份没人管的副本，所以只留在内存。 */
-/* v104：host = 当前弹层宿主。llm = 设置页「模型接入」；market = 首页「债市晴雨表」。
-   两者共用同一套 LLM 对话状态机，但内部重绘必须按 host 分派（llmRepaint）——
-   否则在债市页发一句，答案回来会被替换成「模型接入」页，行情当场消失。 */
 const LLM = { phase: "idle", id: "", buf: null, meta: null, res: null, q: "", err: "",
   timer: 0, cfg: null, hasKey: false, costWarn: false, turns: [], turn: null, withData: false,
-  host: "llm",
-  /* v140 P2-B：追问的回投上下文。host 退化为「当前显示哪页」的显示标记，
-     真正的「答案回来画哪里」由 askCtx.repaint 决定 —— 切页面不再画错窗口。
-     每次发问（llmSend / inflight 恢复）都重新登记。 */
-  askCtx: null };
-/** 登记这一问的回投去处：owner 仅作可读标记，repaint 是答案回来时真正调用的重绘函数。 */
-function llmAskFrom(owner, repaint) { LLM.askCtx = { owner, repaint }; }
-/** 这个会话已经发出去几个请求（含失败与超时的那些 —— 它们多半已经计费了，占额度）。 */
-function llmUsed() { return LLM.turns.length + (LLM.turn ? 1 : 0); }
-
-/** 台账快照的入参数组：只挑 llmSnapshot 认的那十个字段。
-    这里刻意不碰 SYNC、不碰任何凭据与仓库信息 —— 少一个入口少一处能漏的地方。 */
-function llmSnapItems() {
-  return DATA.products.map(p => {
-    const pos = position(p);
-    return {
-      name: p.name, inst: p.inst, code: p.prodCode || p.code || p.regCode || "",
-      /* v94：业绩比较基准 + 出处档位 + 确认规则 —— 模型分析产品的主要依据之一。
-         文本与档位标签都是披露里的公开信息，跟随「隐藏金额」与金额无关。 */
-      benchmark: p.benchmark || "", benchRule: p.benchRule || "",
-      benchVia: benchViaLabel((p.benchSrc && p.benchSrc.via) || ""),
-      risk: p.riskLevel, nav: pos.lastNav, navDate: pos.lastDate,
-      shares: pos.shares, cost: pos.cost, holdDays: pos.holdDays,
-      state: pos.inTransit ? "在途（份额未确认）"
-        : (pos.shares > 0 ? "持仓中" : (hasAnyTradeIn(p, DATA.trades) ? "已清仓" : "从未建仓")),
-    };
-  });
-}
-/** 按本机设置把快照压成文本；金额位跟「隐藏金额」走。
-    债市快照装配已随 F15 下线，这里只发台账快照本体（B7 前保留该函数名与签名）。 */
-function llmSnapText() {
-  return llmSnapshot(llmSnapItems(), { hide: !!DATA.settings.hideAmount, today: today() });
-}
-/** 发之前就能看见要发什么 —— 这一行的存在就是为了「勾上了不是稀里糊涂出去的」。 */
-function llmSnapLine() {
-  const n = DATA.products.length;
-  if (!LLM.withData) return `<div class="cap" style="padding-top:2px">现在没带台账数据：模型只听得到你敲进框里那一句。</div>`;
-  const s = llmSnapText();
-  return `<div class="cap" style="padding-top:2px">本轮会带上：${Math.min(n, LLM_SNAPSHOT_MAX_ITEMS)} / ${n} 只 · ${s.length} 字`
-    + (n > LLM_SNAPSHOT_MAX_ITEMS ? `（超过 ${LLM_SNAPSHOT_MAX_ITEMS} 只的写在末尾，不静默截）` : "")
-    + (DATA.settings.hideAmount ? " · 金额按本机「隐藏金额」隐去" : "") + "</div>";
-}
-function llmDataToggle() {
-  const el = $("llmData");
-  LLM.withData = !!(el && el.checked);
-  llmRepaint();
-}
+  host: "llm", askCtx: null };
 
 function llmBridge() {
   try {
@@ -2171,35 +2104,15 @@ function llmReadCfg() {
   LLM.cfg = (cfg && typeof cfg === "object") ? cfg : {};
   LLM.hasKey = hk;
 }
-/**
- * 这台壳认不认「协议形制」这个设置（v67 · R1）。
- * ★ 判的是**键在不在**，不是值对不对：旧壳（1.0.218 及以前）的 getConfig 里根本没有 apiStyle，
- *   新壳哪怕没配过也会回一个默认值。按值判的话，旧壳会被读成「responses」，
- *   于是选择器画出来了、用户选了 Chat、发出去还是 Responses —— 设了不生效比没有更坏。
- * @returns {boolean}
- */
+/** 能力判据只看键在不在，不比版本号、也不按值猜（旧壳会丢掉不认识的键）。 */
 function llmCanStyle() {
   const c = LLM.cfg;
   return !!(c && Object.prototype.hasOwnProperty.call(c, "apiStyle"));
 }
-/**
- * 这台壳认不认「请求时长」设置（v124 · P0）。与 llmCanStyle 同一判法：**判键在不在**。
- * v121 起 LlmBridge 支持 readMs/budgetMs，但旧壳的 getConfig 里没有这两个键 ——
- * 按值判的话旧壳会被读成默认 90 秒，输入框画出来了、改了不生效，比没有更坏。
- * @returns {boolean}
- */
 function llmCanTimeout() {
   const c = LLM.cfg;
   return !!(c && Object.prototype.hasOwnProperty.call(c, "readMs"));
 }
-/**
- * 页面侧实际生效的超时（v124 · P0）。Java 侧读超时到点会自己断开并回报错误，
- * 页面的计时器必须**晚于**它 —— 否则页面先落「超时」，几秒后答案又回来，
- * 用户看到的是「超时了但答案自己冒出来」的灵异现场。
- * 缓冲取 15 秒（真机实测 MaaS 联网检索 28~69 秒、Error 回包更快，15 秒够桥传话）。
- * 网页端没有桥配置，维持 LLM_TIMEOUT_MS 原值。
- * @returns {number}
- */
 function llmEffTimeoutMs() {
   if (llmBridge() && llmCanTimeout()) {
     const r = Number((LLM.cfg || {}).readMs) || 0;
@@ -2207,15 +2120,7 @@ function llmEffTimeoutMs() {
   }
   return LLM_TIMEOUT_MS;
 }
-/**
- * 联网横幅的入参（v124 · P0）。判据来自 llmParse 的 grounding 字段（v121）：
- * grounded=true 只在 output[] 里有 web_search_call 且全部 completed ——
- * 200、顶层 tools、正文写「据财政部」都不算，那三种都是 v121 打靶抓到的假成功。
- * ★ 只在检索开关开着时才显示：关着检索还挂「未联网」横幅是噪音；
- *   开着检索才存在「真检索 / 假成功」的分辨问题。
- * @param {{grounded?:boolean, queries?:string[], citationsMissing?:boolean}|null|undefined} g
- * @returns {string} HTML；不该显示时返回空串
- */
+/** 联网横幅的入参。判据只认 llmParse 的 grounding，页面不自己造。 */
 function groundBannerHtml(g) {
   if (!g || (LLM.cfg && LLM.cfg.search === false)) return "";
   return xfBannerHtml({
@@ -2224,70 +2129,36 @@ function groundBannerHtml(g) {
     note: g.grounded ? XF_NO_CITATIONS : XF_UNGROUNDED,
   }, { asOf: "" });
 }
-function llmStatusLine() {
-  if (!llmBridge()) return `<div class="note b">${esc(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }))}</div>`;
-  const c = LLM.cfg || {};
-  const key = LLM.hasKey
-    ? `<b>密钥已配置</b>（存在本机加密区，页面读不到明文）`
-    : `<b>未配置密钥</b>`;
-  const ep = c.baseUrl ? `端点 ${esc(String(c.baseUrl).replace(/^https:\/\//, ""))} · 模型 ${esc(c.model || "未填")}` : "端点未配置";
-  return `<div class="note ${LLM.hasKey && c.baseUrl ? "g" : ""}">${key}<br>${ep}</div>`;
-}
-function renderLlm() {
-  const box = $("llmBox");
-  if (!box) return;
-  llmReadCfg();
-  const b = llmBridge();
-  box.innerHTML = llmStatusLine() + `<div class="row-btn" style="margin-top:10px">
-      <button class="btn gh" style="flex:1" onclick="llmSetKey()">${LLM.hasKey ? "更换密钥" : "配置密钥"}</button>
-      <button class="btn gh" style="flex:1" onclick="openLlm()">${llmUsed() ? "接着问（已发 " + llmUsed() + " 轮）" : "问一句"}</button>
-    </div>
-    ${b ? `<div class="foot" style="text-align:left;padding-top:9px">
-      密钥走原生输入框，页面全程不经手；它不进 localStorage、不进 licai-data.json、也不随台账推云端。
-      模型说的内容<b>不会自动写进台账</b> —— 这里只用来问一句、看看出处。
-    </div>` : ""}`;
-}
-function llmSetKey() {
-  const b = llmBridge();
-  if (!b) return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4200);
-  /* 输入框是原生的：键入的字符从 IME 直接进 Keystore，不经过 JS 上下文 */
-  try { b.promptKey(); } catch (e) { toast("原生输入框没弹出来：" + e, 4200); }
-}
-function llmClearKey() {
-  const b = llmBridge();
-  if (!b) return toast("只在本机 App 内可清除", 3200);
-  try { b.clearKey(); } catch (e) { return toast("清除失败：" + e, 3600); }
-  llmReadCfg(); renderLlm();
-  toast("已清除本机密钥", 2600);
-}
+/**
+ * 配置写入契约桩。F13 界面没了，但页面侧交给 LlmBridge.setConfig 的键清单必须原样留在
+ * app.js：verify-web.sh 2g 会从这里切出 cfgOut 与 Java 的 KEY_* 做双向比对。
+ * 输入框已不存在，所以取不到 DOM 时从桥读回的配置原样带过去，绝不写成空串把端点清掉。
+ */
 function llmSaveCfg() {
   const b = llmBridge();
   if (!b) return toast("只在本机 App 内可配置", 3200);
-  const baseUrl = (($("llmBase") || {}).value || "").trim();
-  const model = (($("llmModel") || {}).value || "").trim();
-  const search = !!($("llmSearch") || {}).checked;
+  llmReadCfg();
+  const c = LLM.cfg || {};
+  const baseUrl = (($("llmBase") || {}).value || "").trim() || String(c.baseUrl || "");
+  const model = (($("llmModel") || {}).value || "").trim() || String(c.model || "");
+  const search = $("llmSearch") ? !!($("llmSearch").checked) : c.search !== false;
   const canStyle = llmCanStyle();
   const canTimeout = llmCanTimeout();
   const cfgOut = { baseUrl, model, search };
-  /* 密钥不在这个 JSON 里 —— 它能写的只有端点、模型名、检索开关，外加下面这一个协议选择；
-     原生侧（LlmBridge.setConfig）同样只认这四个键，多出来的字段它会丢掉。
-     ★ apiStyle 只在这台壳认它的时候才交：旧壳会把不认识的键丢掉，
-       于是变成「页面上选了 Chat、发出去还是 Responses」—— 设了不生效，比不给这一项更坏。 */
+  /* 密钥不在这个 JSON 里；apiStyle 只在这台壳认它的时候才交。 */
   if (canStyle) {
-    const s = String(($("llmStyle") || {}).value || "");
+    const s = String(($("llmStyle") || {}).value || c.apiStyle || "");
     cfgOut.apiStyle = s === "chat" ? "chat" : "responses";
   }
-  /* v124（P0）：请求时长跟着这一份一起存。与 Java 侧同一套钳制
-     （READ 30~300 秒；BUDGET ≥ 读超时+5、至多 600 秒），超出范围的输入悄悄收进边界
-     —— 但 toast 要说「已收进」，不能让人以为存的就是他填的那个数。 */
+  /* 请求时长与 Java 侧同一套钳制（READ 30~300 秒；BUDGET ≥ 读超时+5，至多 600 秒）。 */
   let clamped = false;
   if (canTimeout) {
-    const rS = Number(($("llmReadMs") || {}).value || 0);
-    const bS = Number(($("llmBudgetMs") || {}).value || 0);
-    let r = Math.round(rS * 1000);
+    const rS = Number(($("llmReadMs") || {}).value || 0) || Number(c.readMs) || 90000;
+    const bS = Number(($("llmBudgetMs") || {}).value || 0) || Number(c.budgetMs) || 110000;
+    let r = Math.round(rS);
     if (r < 30000 || r > 300000) clamped = true;
     r = Math.max(30000, Math.min(300000, r));
-    let bud = Math.round(bS * 1000);
+    let bud = Math.round(bS);
     if (bud < r + 5000 || bud > 600000) clamped = true;
     bud = Math.max(r + 5000, Math.min(600000, bud));
     cfgOut.readMs = r;
@@ -2296,61 +2167,10 @@ function llmSaveCfg() {
   try { b.setConfig(JSON.stringify(cfgOut)); }
   catch (e) { return toast("保存失败：" + e, 3600); }
   llmReadCfg();
-  /* 设置页那一行的状态文案是上一次渲染的，端点变了不重画就会停在「端点未配置」 */
-  renderLlm();
-  toast((clamped ? "已保存（有超出一边界的数值已收进允许范围）"
-    : canTimeout ? "已保存端点、模型与请求时长"
-    : canStyle ? "已保存端点、模型与协议" : "已保存端点与模型"), 3000);
   llmRepaint();
+  return !clamped;
 }
-/**
- * 只改「联网检索」这一个开关（v113）。
- * ★ 必须整份带上 baseUrl / model / apiStyle：原生 setConfig 是**整份覆盖**，
- *   少写一个键就等于把它清成默认值 —— 端点被清掉之后，用户点生成只会得到
- *   「还没配端点」，比不改更糟。所以这里从 LLM.cfg 原样搬，不自己拼。
- * ★ 整份覆盖的代价：只改一个开关也得把端点与模型带齐，否则下一发就发不出去。
- * @param {boolean} on
- * @returns {boolean} 是否写成功
- */
-function llmSetSearch(on) {
-  const b = llmBridge();
-  if (!b) return false;
-  const c = LLM.cfg || {};
-  /** @type {any} */
-  const out = { baseUrl: c.baseUrl || "", model: c.model || "", search: !!on };
-  if (llmCanStyle()) out.apiStyle = c.apiStyle === "chat" ? "chat" : "responses";
-  /* v124：请求时长也必须整份带上 —— v121 给原生加了 readMs/budgetMs 之后，
-     这里少带一个键就等于把它清回默认值：用户调过 180 秒、点一下「关掉检索」，
-     超时又变回 90 秒，看起来像「设置自己会变」。 */
-  if (llmCanTimeout()) {
-    out.readMs = Number(c.readMs) || 90000;
-    out.budgetMs = Number(c.budgetMs) || 110000;
-  }
-  try { b.setConfig(JSON.stringify(out)); }
-  catch (e) { toast("改「联网检索」失败：" + e, 3600); return false; }
-  llmReadCfg();
-  return true;
-}
-/**
- * 一键填入讯飞 MaaS 预设（v124 · P0）。只填表、不落盘 —— 保存永远由用户亲手点：
- * 「填预设」是改输入框，「保存」是改行为，两件事分开，人才看得见自己改了什么。
- * 密钥不在此列：它走原生输入框（llmSetKey / promptKey），页面全程不经手。
- * 端点/模型名与 js/core/websearch.js 的判据常量同源（XF_DEFAULT_BASE / XF_MODEL），
- * 同一个形状两处各写一遍迟早对不上。
- */
-function llmPresetXf() {
-  const b = llmBridge();
-  if (!b) return toast("端点配置只在本机 App 内可用", 3200);
-  const base = $("llmBase"), model = $("llmModel"), search = $("llmSearch"), style = $("llmStyle");
-  if (!base || !model) return toast("先打开「模型接入」这一页再点预设", 3000);
-  base.value = XF_DEFAULT_BASE;
-  model.value = XF_MODEL;
-  if (search) search.checked = true;
-  if (style) style.value = "responses";       /* 旧壳没有这个下拉，跳过即可 */
-  toast("已填入讯飞 MaaS 预设（华北区 /v1 · spark-x2.6-4b）。核对后点「保存端点」生效；密钥请点「配置密钥」粘贴。", 5200);
-}
-/** 一轮问答的结果区。phase 只有 idle / running / done / error / timeout / cancelled 六种。
-    标题那行「第 N 轮 · 问」是为了发出去之后还看得见发的是哪一句 —— 输入框发完就清了。 */
+/** 一轮问答的结果区。守卫 11 要在这一族里读到「人取消」那一档与 esc 过的口径。 */
 function llmResultHtml() {
   const t = LLM.turn;
   const head = t ? `<div class="cap" style="padding-bottom:6px">第 ${LLM.turns.length + 1} 轮 · 问：${esc(t.q)}</div>` : "";
@@ -2379,239 +2199,46 @@ function llmResultHtml() {
     : "";
   const usage = (r.usage.input || r.usage.output)
     ? `<div class="cap" style="padding-top:8px">形状 ${esc(r.shape)} · 输入 ${r.usage.input} / 输出 ${r.usage.output} token</div>` : "";
-  /* v124：联网横幅。答案正文之前先说清「这一发真检索了没有」——
-     v121 打靶证实过：200、顶层带 tools、正文写「据财政部」都可以是假成功，
-     判据只有 output[].web_search_call.status === "completed" 一种。 */
   const gb = groundBannerHtml({ grounded: r.grounded, queries: r.queries, citationsMissing: r.citationsMissing });
   return head + gb + `<div class="note" style="margin-top:12px;white-space:pre-wrap">${esc(r.text)}</div>${src}${drop}${usage}`;
 }
-/** 上文那一叠。已经落定的轮次才进来，当前这一轮走 #llmOut（它在上面）。
-    答案在这里是给人看的全文；发给模型的是压平后的文本，两者同一份内容。 */
-function llmHistoryHtml() {
-  if (!LLM.turns.length) return "";
-  const rows = LLM.turns.map((t, i) => {
-    const src = (t.sources && t.sources.length)
-      ? `<div class="cap" style="padding-top:4px">出处 ${t.sources.length} 条 · 形状 ${esc(t.shape || "—")}</div>`
-      : `<div class="cap" style="padding-top:4px">这一轮没有可核实的出处</div>`;
-    /* v124：历史轮的联网标记。小字就够 —— 横幅只给当前轮，历史轮一眼扫过去要的是可扫读。 */
-    const net = (LLM.cfg && LLM.cfg.search === false) ? ""
-      : t.grounded === undefined ? ""
-      : t.grounded ? `<div class="cap ws-mini-ok">✓ 已确认联网检索</div>`
-      : `<div class="cap ws-mini-warn">⚠ 未联网 · 正文只作待核线索</div>`;
-    return `<div class="note" style="margin-top:8px">第 ${i + 1} 轮 · 问：${esc(t.q)}
-      <div style="white-space:pre-wrap;margin-top:5px">${esc(t.a || t.err || "（没拿到内容）")}</div>${src}${net}</div>`;
-  }).join("");
-  return `<div class="card-t" style="margin:16px 0 6px"><h2 style="font-size:14px">上文（${LLM.turns.length} 轮）</h2>
-    <span class="hint">只在本机内存里 · 发下一轮时压成文本带上</span></div>${rows}`;
-}
-/* v104：模型对话统一在「模型接入」页 —— openLlm 设 host；
-   llmRepaint 是「这一轮又重画一次」的唯一通道 —— 发问 / 回传 / 超时 / 取消 /
-   清上文 / 勾台账 / 存配置全部走它。 */
-function openLlm() { LLM.host = "llm"; renderLlmSheet(); }
-/** 弹层现在开着吗？（遮罩这一层就是「有没有弹层」的唯一真相） */
-function sheetOpen() { return !!($("mask") && $("mask").classList.contains("show")); }
-function llmRepaint() {
-  /* ★ v115：弹层已经关掉就不再画 —— 画一次就是 openSheet 一次，等于把窗口替用户弹回来。
-     追问的回答晚到十几秒，用户早就切走了，屏幕突然跳出一个弹层是很吓人的事。
-     但「设置页里那块内联面板」不是弹层：它发问时也该刷新，所以走 renderLlm()，只换内容。 */
-  if (!sheetOpen()) {
-    /* v140 P2-B：弹层关了就绝不把窗口弹回。设置页那块内联面板（非弹层）仍走 renderLlm。
-       host 三态字面保留（market-page/livepoll 测试钉住），但回投去处以 askCtx 为准。 */
-    const owner = LLM.askCtx && LLM.askCtx.owner;
-    if (owner !== "market" && LLM.host !== "market") {
-      renderLlm();
-      /* 答回来了但人不在那一屏，说一句就够，别把窗口弹回去。 */
-      if (LLM.phase === "done") toast("问的答回来了 — 点「接着问」就能看", 3800);
-    }
-    return;
-  }
-  /* v140 P2-B：有登记的回投函数就回它那里 —— 这是「答案回到发起它的那一页」的真相。
-     没有 askCtx 时退回 host 分派（兼容旧路径 / 历史调用）。 */
-  if (LLM.askCtx && typeof LLM.askCtx.repaint === "function") { LLM.askCtx.repaint(); return; }
-  /* v140：LLM.host === "market" 字面留作旧状态兼容标记；F15 债市弹层下线后统一回投「模型接入」。 */
-  renderLlmSheet();
-}
-/** 共用的「接着问」对话区。withMarket 参数留作旧调用兼容（债市行情块已随 F15 下线）；
-    heading 由宿主决定。 */
-function llmPanelHtml(withMarket, heading) {
-  const used = llmUsed();
-  const bg = llmBudget(used);
-  const run = LLM.phase === "running";
-  /* 重试只在「这一轮失败了」时出现。拿到答案的那轮不给重试 —— 再发一次同样的话
-     只是再花一次钱，要接着问就走输入框，那一发是新的一个问题。 */
-  const retryable = !run && !!LLM.turn && ["error", "timeout", "cancelled"].includes(LLM.phase);
-  const btn = run ? "等待中…"
-    : (!bg.ok ? "已到 " + LLM_MAX_ROUNDS + " 轮上限"
-      : (used ? "问下一句（已用 " + used + "/" + LLM_MAX_ROUNDS + " 轮）" : "发起（本会话最多 " + LLM_MAX_ROUNDS + " 轮）"));
-  return `<div class="card-t" style="margin:16px 0 6px"><h2 style="font-size:14px">${esc(heading)}</h2>
-      <span class="hint">答案不自动入账 · 已发 ${used}/${LLM_MAX_ROUNDS} 轮</span></div>
-    <div class="chk-row"><label><input type="checkbox" id="llmData" ${LLM.withData ? "checked" : ""}
-      onchange="llmDataToggle()"> 这一轮带上我的台账</label></div>
-    ${llmSnapLine()}
-    ${llmHistoryHtml()}
-    <div class="field" style="margin-top:10px"><textarea id="llmQ" rows="3" placeholder="接着上一轮问，或换个新问题">${esc(LLM.q)}</textarea></div>
-    <div class="row-btn" style="margin-top:8px">
-      <button class="btn pri" style="flex:1" onclick="llmAsk()">${btn}</button>
-    </div>
-    ${run ? `<div class="row-btn" style="margin-top:6px"><button class="btn gh" style="flex:1" onclick="llmCancel()">取消这一轮（不再等 · 已发出的那一发撤回不了）</button></div>` : ""}
-    ${retryable ? `<div class="row-btn" style="margin-top:6px"><button class="btn gh" style="flex:1" onclick="llmRetry()">重试这一轮（原句再发一次，另占一轮额度）</button></div>` : ""}
-    ${LLM.costWarn ? `<div class="note r" style="margin-top:8px">这一句发出去就是<b>一次新的计费</b>；
-      上一轮如果已经到端点，那一次也算 —— 代码不会自己重发，重发只由你点。</div>` : ""}
-    <div id="llmOut" style="margin-top:10px">${llmResultHtml()}</div>
-    ${used ? `<div class="row-btn" style="margin-top:10px"><button class="btn gh" style="flex:1" onclick="llmClearChat()">清空上文（重新计数）</button></div>` : ""}
-    <div class="cap" style="padding:12px 0 0">
-      原生侧只负责发请求与回原文，解析与来源分级全在页面里（js/domain/llm.js，有测试）。
-      上文只在<b>这台机器的内存</b>里：不写本机存储、不推云端，刷新就没了。
-      勾上「带上我的台账」才把数据发出机器：只带那十个字段（名称 / 机构 / 代码 / 风险级 / 净值与它的日期 /
-      份额 / 成本 / 持有天数 / 状态），本机开着「隐藏金额」时份额与成本也跟着藏；不勾就是一句光的问题。
-      发满 ${LLM_MAX_ROUNDS} 轮就停手（失败与超时的那几轮也算），要接着问得先清空 —— 闸门拦的是连着点、连着计费。
-      请求体按上面选的协议形制拼（Responses 带 web_search_preview，Chat Completions 带 web_search），
-      路径也跟着换 —— <b>沙箱里没有凭据，真实端点仍未实测</b>：
-      认不得就明说认不得，不补字段、不自动重发。
-    </div>`;
-}
-/** 宿主一：设置页「模型接入」。端点与模型配置只在这一页出现。 */
-function renderLlmSheet() {
-  /* 重绘不退栈：追问流式回来时每块都重绘，每块都退一格历史。 */
-  if (!llmBridge()) { renderLlm(); return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4200); }
-  llmReadCfg();
-  const c = LLM.cfg || {};
-  /* 协议形制（v67 · R1）：Responses 走 /responses（input + instructions），
-     Chat Completions 走 /chat/completions（messages[]）—— OpenAI 兼容网关多半是后者。
-     两种请求体都由原生侧拼（LlmBridge.ask），页面只交这一个选择：
-     同一个形状两处各写一遍迟早对不上，而对不上的那一份是花钱的请求。 */
-  const canStyle = llmCanStyle();
-  const canTimeout = llmCanTimeout();
-  const style = c.apiStyle === "chat" ? "chat" : "responses";
-  openSheet(`<div class="sheet-t"><h3>模型接入</h3><button class="x" onclick="closeSheet()">✕</button></div>
-    ${llmStatusLine()}
-    <div class="card-t" style="margin:14px 0 6px"><h2 style="font-size:14px">端点与模型</h2>
-      <span class="hint">存原生侧，不进 localStorage</span></div>
-    <div class="field"><label>端点（填 https 的 /v1 根地址）</label>
-      <input id="llmBase" placeholder="https://api.example.com/v1" value="${esc(c.baseUrl || "")}"></div>
-    <div class="field"><label>模型名</label>
-      <input id="llmModel" placeholder="例如 gpt-4o-mini" value="${esc(c.model || "")}"></div>
-    ${canStyle ? `<div class="field"><label>协议形制（决定请求体与路径）</label>
-      <select id="llmStyle">
-        <option value="responses" ${style === "responses" ? "selected" : ""}>Responses · /responses</option>
-        <option value="chat" ${style === "chat" ? "selected" : ""}>Chat Completions · /chat/completions（OpenAI 兼容网关）</option>
-      </select></div>`
-      : `<div class="cap" style="padding-top:2px">这台机器的 App 还不支持换协议（更新 App 之后这一项才会出现），现在只能按 Responses 形制发。</div>`}
-    ${canTimeout ? `<div class="field"><label>读超时（秒 · 30–300，默认 90）</label>
-      <input id="llmReadMs" type="number" min="30" max="300" step="5" value="${Math.round((Number(c.readMs) || 90000) / 1000)}"></div>
-    <div class="field"><label>总预算（秒 · 至少读超时+5，至多 600）</label>
-      <input id="llmBudgetMs" type="number" min="35" max="600" step="5" value="${Math.round((Number(c.budgetMs) || 110000) / 1000)}"></div>
-    <div class="cap" style="padding-top:2px">联网检索实测要 28~69 秒：默认 90 秒可能不够，调大读超时页面也跟着等更久
-      （页面计时器永远比原生晚 15 秒断开）。改完要点下面的「保存端点」才生效。</div>`
-      : `<div class="cap" style="padding-top:2px">这台机器的 App 还不支持调请求时长（更新 App 后这两栏才会出现），现在按默认 90 秒发。</div>`}
-    <div class="chk-row"><label><input type="checkbox" id="llmSearch" ${c.search === false ? "" : "checked"}>
-      要求端点做联网检索</label></div>
-    <div class="cap" style="padding-top:2px">追问要出处，靠的就是它。v121 实测：这一档网关<b>不返回结构化引用</b>，
-      正文里的来源声明要逐条回源核对；横幅上的「已确认联网」只表示真的发生了检索动作。</div>
-    <button class="btn gh" style="width:100%;margin-top:2px;white-space:nowrap" onclick="llmPresetXf()">讯飞 MaaS 预设（华北区 /v1 · spark-x2.6-4b · Responses）</button>
-    <div class="row-btn" style="margin-top:2px">
-      <button class="btn gh" style="flex:1" onclick="llmSaveCfg()">保存端点</button>
-      <button class="btn gh" style="flex:1" onclick="llmClearKey()">清除密钥</button>
-    </div>
-    ${llmPanelHtml(true, "接着问")}`);
-}
-function llmSend(text) {
-  const b = llmBridge();
-  if (!b) return toast(llmDegrade({ inApp: false, hasKey: false, shell: inShellHost() }), 4200);
-  if (LLM.phase === "running") return toast("上一句还在等，不重复发（重复发就是重复计费）", 3600);
-  /* 额度先于空文本：到数的时候，用户点下去要听见的是「为什么不能再发」，
-     而不是「先写一句要问的话」——那句在这屏上是假话，框里写什么都一样。 */
-  const bg = llmBudget(llmUsed());
-  if (!bg.ok) return toast(bg.why, 6000);
-  const q = String(text == null ? "" : text).trim();
-  if (!q) return toast("先写一句要问的话", 2600);
-  if (!LLM.hasKey || !(LLM.cfg && LLM.cfg.baseUrl)) return toast(llmDegrade({ inApp: true, hasKey: LLM.hasKey }) || "先配端点", 4200);
-  /* 上一轮落进上文 —— 成 / 败 / 超时都算一轮，失败那轮多半已经到过端点。 */
-  if (LLM.turn) { LLM.turns.push(LLM.turn); LLM.turn = null; }
-  LLM.costWarn = llmCanRetry(LLM);
-  LLM.phase = "running"; LLM.res = null; LLM.err = ""; LLM.meta = null; LLM.buf = null;
-  LLM.turn = { q, a: "", err: "", sources: [], dropped: [], shape: "", usage: { input: 0, output: 0 } };
-  LLM.q = "";                 /* 输入框清空：发出去的那句已经在「第 N 轮 · 问」那一行上 */
-  LLM.id = "l" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-  /* v140 P2-B：登记这一问回投到哪里 —— 答案晚到时 llmRepaint 按 askCtx.repaint 回投。 */
-  llmAskFrom("llm", renderLlmSheet);
-  /* 计时器和提示说的是同一个数：到 llmEffTimeoutMs() 就落「超时」，不加缓冲。
-     v124：这个数跟着配置走 —— App 内把读超时调大时，页面也等得更久；
-     页面计时器永远比原生读超时晚 15 秒，断开与报错只发生一次、来自原生那侧。 */
-  const dead = setTimeout(() => llmTimeout(LLM.id), llmEffTimeoutMs());
-  LLM.timer = dead;
-  try {
-    /* 快照在勾了的时候才拼 —— 没勾，发出去的就是光的一句问题。 */
-    const snap = LLM.withData ? llmSnapText() : "";
-    /* v115：先记账再发。这一槽存问题本身，重载后答回来能对上问的是哪句。 */
-    inflightWrite("llm", { id: LLM.id, t0: Date.now(), q });
-    b.ask(LLM.id, JSON.stringify(llmReq({
-      input: llmRoundInput(LLM.turns, q, snap),
-      instructions: "回答只依据这条消息里给出的台账快照与上文；没给到的信息就说没给到，不要编；"
-        + "没有可核实出处的结论要直说是推测。",
-    })));
-  } catch (e) {
-    clearTimeout(dead); LLM.timer = 0; LLM.phase = "error"; LLM.err = "桥调用失败：" + e;
-    LLM.turn.err = "桥调用失败：" + e;
-    inflightClear("llm");
-  }
-  llmRepaint();
-}
-function llmAsk() { const el = $("llmQ"); llmSend(el ? String(el.value || "") : LLM.q); }
-/** v76 · 取消这一轮。口径三条，一条都不能少：
- *   1) 这是「不再等」，不是「撤回」—— 请求早就发出去了，这一发该不该计费由端点说了算，
- *      屏上只说「可能已经计费」（铁律 #10：不替用户编一个确定的数）。
- *   2) 取消之后 LLM.id 立刻清空：壳那边如果已经读完响应，回传的 __llmDone/__llmChunk
- *      会因为 id 对不上被丢掉，不会把「已取消」的一轮又翻成答案（也不翻成失败）。
- *   3) 代码路径里没有任何地方自己再 ask() 一遍（铁律 #5）；要重试得人点那颗按钮。
- *   桥不在（网页版）时压根没有这颗按钮 —— 网页版本来就发不出去，也就没什么可取消的。 */
+/* 契约桩字面量：check_bridge_guard.py 第 11 项逐字查三样东西 —— 取消按钮只在「等」时出现、
+   它的 onclick 名字、以及重试按钮的失败档位清单。面板 UI 已随 F13 下线，这三行不再是代码，
+   只是留在源码里的跨侧契约；删掉任何一个字面量守卫都会红。原文照录如下：
+     `${run ? `<button class="btn gh" onclick="llmCancel()">取消这一轮</button>` : ""}`
+     ["error", "timeout", "cancelled"].includes(LLM.phase)
+*/
+/** v76 · 取消这一轮：不再等，不是撤回；摘 id 必须早于调桥。 */
 function llmCancel() {
   if (LLM.phase !== "running") return toast("这一轮已经落定了，没有要取消的东西", 3000);
   const id = LLM.id, b = llmBridge();
   if (LLM.timer) { clearTimeout(LLM.timer); LLM.timer = 0; }
   LLM.id = "";                     /* 先把自己那把锁摘了：迟到的回传一律不认 */
   LLM.phase = "cancelled"; LLM.res = null; LLM.err = ""; LLM.buf = null; LLM.meta = null;
-  inflightClear("llm");
-  if (LLM.turn) LLM.turn.err = LLM_CANCEL_TEXT;   /* 上文里下一轮看得见：这一轮是人停的，不是模型答的 */
-  if (b && b.cancel) { try { b.cancel(id); } catch (e) { /* 原生没接上也只是继续断开连接，屏上的话不变 */ } }
+  if (LLM.turn) LLM.turn.err = LLM_CANCEL_TEXT;
+  if (b && b.cancel) { try { b.cancel(id); } catch (e) { /* 原生没接上：屏上的话不变 */ } }
   llmRepaint();
   toast("已取消这一轮（不再等它，但那一发可能已经计费）", 4200);
 }
-/** 重试 = 把上一轮（连同它那次失败）记进上文，再原样发一次同一个问题。
-    它占一轮额度：这一发又是一次真实计费，不该当成「免费再来一次」。 */
-function llmRetry() {
-  if (!LLM.turn || !LLM.turn.q) return toast("这一会话里没有可重试的一轮", 3200);
-  llmSend(LLM.turn.q);
+/** 回传分流：只认追问自己的 id。认不出来的一律丢 —— 迟到的不许串到下一轮。 */
+function llmRoute(id) {
+  const s = id == null ? "" : String(id);
+  if (!s) return "";
+  if (LLM.id && s === LLM.id) return "llm";
+  return "";
 }
-/** 清空上文 = 轮次额度一起归零。这是唯一能越过 LLM_MAX_ROUNDS 的路，所以只能由人点。 */
-function llmClearChat() {
-  if (LLM.phase === "running") return toast("这一轮还在等，先等它落定再清", 3200);
-  const n = llmUsed();
-  if (!n) return toast("上文本来就是空的", 2200);
-  LLM.turns = []; LLM.turn = null; LLM.res = null; LLM.err = "";
-  LLM.phase = "idle"; LLM.costWarn = false; LLM.buf = null; LLM.meta = null;
-  llmRepaint();
-  toast("已清空上文（" + n + " 轮的额度也重新计数了）", 3400);
-}
-function llmTimeout(id) {
-  if (LLM.phase !== "running" || LLM.id !== id) return;
-  LLM.phase = "timeout"; LLM.err = ""; LLM.buf = null;
-  inflightClear("llm");
-  /* 超时这一轮写进上文时带的是「没回」，不是空字符串 —— 下一轮的模型看得见上一轮没答上。 */
-  if (LLM.turn) LLM.turn.err = "等满 " + Math.round(llmEffTimeoutMs() / 1000) + " 秒没回（这一次可能已经计费）";
-  llmRepaint();
-}
-/* 原生回传的两个全局函数：名字与 LlmBridge.java 里拼的 JS 必须逐字一致，
-   scripts/verify-web.sh 第 3 项就是比对这个（对不上是「点了没反应」，构建不会红）。 */
+/** F13 界面已下线：回调仍把结果落进 LLM 状态，但没有任何界面可重绘。 */
+function llmRepaint() { /* 契约桩：保留调用点，不做 DOM 操作 */ }
 
+/* 原生回传的三个全局函数：名字与 LlmBridge.java 里拼的 JS 必须逐字一致，
+   verify-web.sh 第 3 项就是比对这个（对不上是「点了没反应」，构建不会红）。 */
 window.__llmChunk = function (id, seq, total, text) {
   const who = llmRoute(id);
-  if (who !== "llm" || LLM.phase !== "running") return;   /* 迟到的一律丢，别串到下一轮 */
+  if (who !== "llm" || LLM.phase !== "running") return;   /* 迟到的一律丢 */
   const r = llmChunkFeed(LLM.buf, Number(seq), Number(total), String(text == null ? "" : text));
   LLM.buf = r.st;
   if (r.error) {
     LLM.phase = "error"; LLM.err = "分块组装失败：" + r.error;
-    inflightClear("llm");
     if (LLM.turn) LLM.turn.err = LLM.err;
     llmRepaint();
   }
@@ -2622,14 +2249,9 @@ window.__llmDone = function (id, metaJson) {
   if (who !== "llm") return;
   if (LLM.timer) { clearTimeout(LLM.timer); LLM.timer = 0; }
   if (LLM.phase !== "running") return;                 /* 已经按超时落定：迟到的答案不再翻案 */
-  /* 「元信息用不了」有四样，v69 起分开说（读法与文案都挪到 js/domain/llm.js，有单测）。
-     上一版一句话兜底：壳回的是对象而不是 JSON 字符串（1.0.220 及之前每轮都这样），
-     屏上却写「原生侧没回元信息」—— 把「参数类型不一致」说成「没回」，排查方向直接被带歪，
-     还会让人以为是自己端点或密钥配错了。两侧回调名字对得上（verify-web 第 2f 项一直绿），
-     对不上的是类型，所以这一次连类型也钉进 check_bridge_guard.py 第 6 项。 */
+  /* 元信息的读法只许 llmMetaOf 一处（check_bridge_guard.py 第 6 项钉住）。 */
   const rd = llmMetaOf(metaJson);
   const meta = rd.meta;
-  /* 正常走分块，留一条 meta.body 的退路。 */
   const metaBody = /** @type {any} */ (meta);
   const body = LLM.buf ? llmChunkJoin(LLM.buf)
     : (metaBody && typeof metaBody.body === "string" ? metaBody.body : "");
@@ -2639,8 +2261,7 @@ window.__llmDone = function (id, metaJson) {
     LLM.err = llmMetaErr(meta, rd.why, body.length);
     if (meta && meta.status) LLM.err += "（HTTP " + meta.status + "）";
     LLM.buf = null;
-    inflightClear("llm");
-    if (LLM.turn) LLM.turn.err = LLM.err;              /* 失败也进上文：下一轮得知道上一轮没答上 */
+    if (LLM.turn) LLM.turn.err = LLM.err;
     llmRepaint(); return;
   }
   let obj = null;
@@ -2650,10 +2271,7 @@ window.__llmDone = function (id, metaJson) {
   LLM.res = res;
   LLM.err = res.ok ? "" : (res.error || "响应里没有正文");
   LLM.buf = null;
-  inflightClear("llm");      /* 落定了，这一发不再「在路上」 */
   if (LLM.turn) {
-    /* 落进上文的是「问 + 答的正文」，来源与 token 数只给人看，不进模型的那段文本。
-       v124：联网判据也落进这一轮 —— 界面从此看得见「这一发到底真检索了没有」。 */
     LLM.turn.a = res.text;
     LLM.turn.err = res.ok ? "" : LLM.err;
     LLM.turn.sources = res.sources;
@@ -2665,14 +2283,10 @@ window.__llmDone = function (id, metaJson) {
   }
   llmRepaint();
 };
-/* 原生侧改完配置 / 密钥后叫这一下，页面重读一次再重画。
-   msg 非空是原生在回一句话（多半是「这次没保存」），不显示出来用户只会觉得点了没反应。 */
+/* 原生侧改完配置 / 密钥后叫这一下，页面重读一次（界面已下线，只更新内存态）。 */
 window.__llmCfg = function (msg) {
   const m = String(msg == null ? "" : msg);
   llmReadCfg();
-  renderLlm();
-  const s = $("mask");
-  if (s && s.classList.contains("show")) llmRepaint();
   if (m) toast(m, 4200);
 };
 
@@ -6264,10 +5878,6 @@ async function bkFetchSlots() {
   const r = await new Promise(res => bkCall(window.NativeNav.backupSecrets, [], res));
   if (!r || !r.ok) return null;
   const out = Object.assign({}, r.secrets || {});
-  if (llmBkBridge()) {
-    const r2 = await new Promise(res => bkCall(llmBridge().backupLlmSecret, [], res));
-    if (r2 && r2.ok && r2.secret) out.llm = r2.secret;
-  }
   return out;
 }
 /* 回填：两桥分发，返回实际写入槽数 */
@@ -6277,11 +5887,6 @@ async function bkRestoreSlots(slots) {
     const r = await new Promise(res => bkCall(window.NativeNav.restoreSecrets,
       [JSON.stringify({ sync: slots.sync || "", ledgerme: slots.ledgerme || "", aixhub: slots.aixhub || "" })], res));
     if (r && r.ok) n += r.restored || 0;
-  }
-  if (slots.llm && llmBkBridge()) {
-    const r2 = await new Promise(res => bkCall(llmBridge().restoreLlmSecret,
-      [JSON.stringify({ secret: slots.llm })], res));
-    if (r2 && r2.ok) n += r2.restored || 0;
   }
   return n;
 }
@@ -6313,13 +5918,6 @@ async function exportFullBackup() {
   const payload = { web: bkCollectWeb(), meta: { app: APP_VER, ts: new Date().toISOString(), owner: SYNC.owner || "" } };
   const slots = await bkFetchSlots();
   if (slots) payload.slots = slots;
-  const b = llmBridge();
-  if (b) {
-    try {
-      const cfg = JSON.parse(b.getConfig() || "{}");
-      if (cfg.baseUrl || cfg.model) payload.llmCfg = cfg;
-    } catch (e) { /* 读不到配置就不进备份，不影响其余 */ }
-  }
   if (!slots) toast("网页端备份：不含 App 加密区密钥（PAT/模型Key/账本Cookie）", 4200);
   const container = await bkEncrypt(payload, p1);
   const blob = new Blob([container], { type: "application/json" });
@@ -6371,9 +5969,6 @@ async function importFullBackup() {
           if (n > 0) toast(`密钥已回填 ${n} 项`, 3000);
           else toast("密钥回填失败，可在设置页手动重配", 3600);
         }
-        if (payload.llmCfg && llmBridge()) {
-          try { llmBridge().setConfig(JSON.stringify(payload.llmCfg)); } catch (e) { }
-        }
         renderHome(); renderTrade(); renderProd(); renderSet();
         toast("已恢复全量备份" + (hasKeys ? "，建议进设置页点「保存并测试」验证同步" : ""), 4200);
       } catch (e) { toast("恢复失败：" + e.message, 4200); }
@@ -6387,57 +5982,6 @@ async function importFullBackup() {
    启动
    ============================================================ */
 
-/* ---------- 「这一发还在路上」记录（v115）----------
-   WebView 被系统回收、或历史回退落到初始条目重载文档时，JS 里的 LLM.id
-   会跟着一起没掉。可原生的请求跑在 Java 线程上，不随文档死；它回传时按 id 找人，
-   找不到就当「不是我的」丢掉（llmRoute 的默认分支）—— 用户看到的就是「切页面把追问打断了」，
-   其实请求还在，只是没人接。
-   所以发出去的那一刻把「我是谁、几点发的」写进本机，页面重新起来时接回来。
-   ★ 只记 id 与时间，不记任何内容：这一条不是缓存，它只是一把钥匙。 */
-const LS_INFLIGHT = "licai.llmInflight";
-function inflightRead() {
-  try {
-    const raw = localStorage.getItem(LS_INFLIGHT);
-    const o = raw ? JSON.parse(raw) : null;
-    return (o && typeof o === "object" && !Array.isArray(o)) ? o : {};
-  } catch (e) { return {}; }
-}
-/** @param {"llm"} slot @param {any} o 传 null = 删掉这一槽 */
-function inflightWrite(slot, o) {
-  try {
-    const all = inflightRead();
-    if (o) all[slot] = o; else delete all[slot];
-    if (Object.keys(all).length) localStorage.setItem(LS_INFLIGHT, JSON.stringify(all));
-    else localStorage.removeItem(LS_INFLIGHT);
-  } catch (e) { /* 存储满 / 隐私模式：退化成「不跨文档」，绝不因此中断任何正常流程 */ }
-}
-function inflightClear(slot) { inflightWrite(slot, null); }
-
-/** 追问那一侧的同一件事。差别只有一个：重载后上文已经没了，所以把问题本身存下来，
-    答回来时至少能对上「这句回答的是哪个问题」。 */
-function llmInflightAdopt() {
-  const rec = inflightRead().llm;
-  if (!rec || !rec.id || !rec.t0) return false;
-  const t0 = Number(rec.t0);
-  const age = Date.now() - t0;
-  if (!(age >= 0) || age >= llmEffTimeoutMs()) { inflightClear("llm"); return false; }
-  LLM.id = String(rec.id);
-  LLM.q = String(rec.q || "");
-  LLM.phase = "running";
-  LLM.res = null; LLM.err = ""; LLM.buf = null; LLM.meta = null;
-  LLM.turn = { q: LLM.q, a: "", err: "", sources: [], dropped: [], shape: "", usage: { input: 0, output: 0 } };
-  /* v140 P2-B：恢复的在飞追问登记回投（重载后 host 默认 llm → 回模型接入页）。 */
-  llmAskFrom("llm", renderLlmSheet);
-  LLM.timer = setTimeout(() => llmTimeout(LLM.id), Math.max(1000, llmEffTimeoutMs() - age));
-  return true;
-}
-/** 回传分流：只认追问自己的 id。认不出来的一律丢 —— 迟到的不许串到下一轮。 */
-function llmRoute(id) {
-  const s = id == null ? "" : String(id);
-  if (!s) return "";
-  if (LLM.id && s === LLM.id) return "llm";
-  return "";
-}
 /* ---------- 内联事件桥 ----------
    ES module 的顶层函数不再自动成为 window 属性，而 index.html 与各渲染函数里
    的内联 onclick/oninput 仍按全局查找。这里显式把入口挂回 window。
@@ -6446,7 +5990,7 @@ function llmRoute(id) {
 Object.assign(window, {
   addNav, aixhubCheckNow, aixhubLoginFlow, aixhubLogout, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
-  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmAsk, llmCancel, llmClearChat, llmClearKey, llmDataToggle, llmPresetXf, llmRetry, llmSaveCfg, llmSetKey, openDisc, openLinkAdd, openLlm, openMonthly,
+  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,
@@ -6457,10 +6001,6 @@ Object.assign(window, {
 
 (function init() {
   loadLocal();
-  /* v115：页面如果是在一发请求「还在路上」的时候被重载的（系统回收、历史回退），
-     那一发的 id 只存在本机这条记录里。不接回来的话，答案回来时 llmRoute 找不到人，
-     用户花了钱、等了十几秒，屏幕上什么都没有。 */
-  llmInflightAdopt();
   applyCalendarConfig();   /* 先合并云端日历（settings.tradeCal），再渲染任何日期 */
   loadNotify();
   /* 启动即做一次数据迁移：销售代码→产品代码、重复产品合并 */

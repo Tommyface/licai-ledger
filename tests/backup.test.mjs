@@ -95,7 +95,7 @@ test("大载荷往返（账本几百 KB 不炸 b64 分块）", async () => {
 
 /* ---------- 2. 接线结构断言 ---------- */
 
-test("导出收集八层 Web 键 + App 加密槽 + LLM 配置 + meta", () => {
+test("导出收集八层 Web 键 + App 加密槽 + meta（不再读写 LLM 字段）", () => {
   const i = app.indexOf("function bkCollectWeb(");
   assert.ok(i > 0, "找不到 bkCollectWeb");
   const src = app.slice(i, app.indexOf("\nfunction ", i + 5));
@@ -106,12 +106,12 @@ test("导出收集八层 Web 键 + App 加密槽 + LLM 配置 + meta", () => {
   assert.ok(ei > 0, "找不到 exportFullBackup");
   const esrc = app.slice(ei, app.indexOf("\nasync function ", ei + 5));
   assert.ok(esrc.includes("bkFetchSlots()"), "导出没调加密槽桥（两桥拼装）");
-  assert.ok(esrc.includes("getConfig()"), "导出没带 LLM 配置");
+  assert.ok(!/llmCfg|getConfig\(\)/.test(esrc), "导出又带上 LLM 配置了（B7 已停读写）");
   assert.ok(esrc.includes("owner: SYNC.owner"), "meta 没带 owner（改名迁移的检测依据）");
   assert.ok(esrc.includes("不含 App 加密区密钥"), "无桥降级时没如实提示");
 });
 
-test("恢复：覆盖确认 → owner 分叉 → 八键写回 → 密钥回填 → LLM 配置 → 重渲染", () => {
+test("恢复：覆盖确认 → owner 分叉 → 八键写回 → 密钥回填 → 重渲染（LLM 字段忽略）", () => {
   const i = app.indexOf("async function importFullBackup(");
   assert.ok(i > 0, "找不到 importFullBackup");
   const src = app.slice(i, app.indexOf("\nasync function ", i + 5));
@@ -119,7 +119,7 @@ test("恢复：覆盖确认 → owner 分叉 → 八键写回 → 密钥回填 �
     assert.ok(src.includes(`put(${k}`), `恢复没写回 ${k}`);
   }
   assert.ok(src.includes("bkRestoreSlots(payload.slots)"), "恢复没回填加密槽（两桥分发）");
-  assert.ok(src.includes("setConfig(JSON.stringify(payload.llmCfg))"), "恢复没写 LLM 配置");
+  assert.ok(!/payload\.llmCfg/.test(src), "恢复又写回 LLM 配置了（旧备份字段应自然忽略）");
   assert.ok(src.includes("用备份的 owner"), "owner 不同时没给用户选择（改名迁移第一落点）");
   assert.ok(src.includes("applyCalendarConfig()"), "恢复后没重建日历配置");
   for (const fn of ["renderHome()", "renderTrade()", "renderProd()", "renderSet()"]) {
@@ -127,7 +127,7 @@ test("恢复：覆盖确认 → owner 分叉 → 八键写回 → 密钥回填 �
   }
 });
 
-test("桥口径：OWNERS 出口归属 —— 三槽走 NativeNav、LLM 走 LlmBridge，回话双通道", () => {
+test("桥口径：NativeNav 三槽照常回填；LLM 桥桩与双回话保留但不再读写备份", () => {
   const i = app.indexOf("function bkBridge(");
   const src = app.slice(i, app.indexOf("\nfunction ", i + 5));
   assert.ok(src.includes("backupSecrets"), "bkBridge 没判 NativeNav.backupSecrets");
@@ -139,10 +139,10 @@ test("桥口径：OWNERS 出口归属 —— 三槽走 NativeNav、LLM 走 LlmBr
   assert.ok(csrc.includes("__bkDone") && csrc.includes("__bkLlmDone"), "没走双回话通道");
   const fi = app.indexOf("async function bkFetchSlots(");
   const fsrc = app.slice(fi, app.indexOf("\nasync function ", fi + 5));
-  assert.ok(fsrc.includes("backupSecrets") && fsrc.includes("backupLlmSecret"), "导出没拼装两桥");
+  assert.ok(fsrc.includes("backupSecrets") && !fsrc.includes("backupLlmSecret"), "导出不该再取 LLM 密钥");
   const ri = app.indexOf("async function bkRestoreSlots(");
   const rsrc = app.slice(ri, app.indexOf("\nasync function ", ri + 5));
-  assert.ok(rsrc.includes("restoreSecrets") && rsrc.includes("restoreLlmSecret"), "回填没分发两桥");
+  assert.ok(rsrc.includes("restoreSecrets") && !rsrc.includes("restoreLlmSecret"), "回填不该再写 LLM 密钥");
 });
 
 test("UI 接线：index.html 两个新按钮 + handlers 双向桥接块", () => {

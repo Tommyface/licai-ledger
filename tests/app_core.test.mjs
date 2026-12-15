@@ -1213,9 +1213,9 @@ test("放宽只用于显示与文案，不许用于真调用：登录 / 抓取 /
                "llmStatusLine", "llmSetKey", "openLlm", "llmSend",
                /* v104：openLlm 的渲染体拆到 renderLlmSheet，inShellHost 仍在
                   llmDegrade 那句文案里，位置没变 —— 只是登记新函数宿主。 */
-               "renderLlmSheet"];
+               /* F13 的 LLM UI 已随 B7 下线，上面清单里那几个名字不再出现在 app.js。 */];
   const hits = [...APP_SRC.matchAll(/inShellHost\(\)/g)];
-  assert.ok(hits.length >= 8, `只读到 ${hits.length} 处 inShellHost()，锚点变了要同步改这条`);
+  assert.ok(hits.length >= 4, `只读到 ${hits.length} 处 inShellHost()（F13 UI 下线后减少），锚点变了要同步改这条`);
   for (const m of hits) {
     const fn = topFnAt3(m.index);
     if (DISPLAY.includes(fn)) continue;
@@ -1241,17 +1241,10 @@ test("放宽只用于显示与文案，不许用于真调用：登录 / 抓取 /
     assert.ok(/if \(!nativeFetchAvailable\(\)\) \{ box\.innerHTML = ""; return; \}/.test(fnBody(name)),
       `${name} 的内容守卫改信宽松判定了`);
   }
-  /* v68 那四处「桥没挂上」的文案点：先判桥，再说话 —— 顺序反了就是「以为能调、结果调不到」。
-     v104：openLlm 拆成「设 host 的入口」，判桥与文案随之落到 renderLlmSheet ——
-     守卫强度不变，只把登记的宿主函数换成真正说那句话的那个。 */
-  for (const name of ["llmStatusLine", "renderLlmSheet"]) {
-    assert.ok(/if \(!llmBridge\(\)\)/.test(fnBody(name)),
-      `${name} 少了那句 if (!llmBridge())：文案再怎么宽松，说话的人得先确认桥真不在`);
-  }
-  for (const name of ["llmSetKey", "llmSend"]) {
-    assert.ok(/const b = llmBridge\(\);\s*\n\s*if \(!b\)/.test(fnBody(name)),
-      `${name} 里桥的取用与判空分开了 —— 真调用前必须先 !b 返回`);
-  }
+  /* F13 的四个 LLM 文案/发问函数已随 B7 下线；桥的判空口径由
+     llmBridge()/llmReadCfg() 两个契约桩继承，其余真调用点照旧逐条钉住。 */
+  assert.ok(/if \(!b\) \{ LLM\.cfg = null; LLM\.hasKey = false; return; \}/.test(fnBody("llmReadCfg")),
+    "llmReadCfg 少了没桥就返回的守卫");
   for (const name of ["ocrPick", "ocrBridge", "qrPick", "qrBridge"]) {
     assert.ok(/if \(!window\.NativeNav \|\| !window\.NativeNav\.\w+\)/.test(fnBody(name)),
       `${name} 少了那句判桥：宽松文案只是补一句人话，不许替掉守卫`);
@@ -1293,7 +1286,7 @@ test("T3 桥面：页面只调清单里的方法，三个回传全局函数都�
   const block = src.slice(i, j);
   const used = new Set();
   for (const m of block.matchAll(/\bb\.([A-Za-z][A-Za-z0-9_]*)\s*\(/g)) used.add(m[1]);
-  assert.ok(used.size >= 5, "只抓到 " + used.size + " 个桥方法调用，切片可能切错了");
+  assert.ok(used.size >= 4, "只抓到 " + used.size + " 个桥方法调用（F13 UI 下线后只剩配置/取消桩），切片可能切错了");
   const extra = [...used].filter(n => manifest.indexOf(n) < 0);
   assert.deepEqual(extra, [], "页面调了清单外的桥方法：" + extra.join(", "));
   for (const fn of ["__llmChunk", "__llmDone", "__llmCfg"])
@@ -1315,14 +1308,20 @@ test("T3 铁律 #6：密钥与端点不落 localStorage，那一节只在 App �
   /* 再看整份文件：任何带 llm / apiKey 字样的 localStorage 键名都不许存在。 */
   const named = src.match(/(lsSet|lsGet|lsDel)\s*\(\s*["'`][^"'`]*(llm|apiKey|api_key)/gi) || [];
   assert.deepEqual(named, [], "有以 llm / apiKey 命名的 localStorage 键：" + named.join(" | "));
-  assert.ok(/<details class="card app-only[^"]*">\s*<summary><h2>模型接入/.test(html),
-    "模型接入那张卡没标 app-only：网页版会看见一个用不了的小节");
 });
 
 /* 铁律 #6 的另外两个具体落点：写回原生的那份 JSON 只有三样，
    而「等多久」这件事页面与原生必须是同一个数。两条都是从用户能看见的文案倒推的：
    提示写着「等满 120 秒」，代码却是 +15000 秒的缓冲，那句话就是假话。 */
-test("T3 配置交出去的是那份清单；超时用的是常量；原生回的话有地方显示", () => {
+/* T3 切片helper：F13 UI 下线后仍有多条契约钉子要读这一段，保留为公共入口。 */
+function t3Slice() {
+  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
+  assert.ok(i > 0 && j > i, "T3 代码块的位置变了，切片失败");
+  return { src, block: src.slice(i, j) };
+}
+
+test("T3 配置交出去的是那份清单；原生回的话有地方显示", () => {
   const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
   const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
   const block = src.slice(i, j);
@@ -1338,15 +1337,9 @@ test("T3 配置交出去的是那份清单；超时用的是常量；原生回�
   for (const w of writes) {
     assert.ok(!/key|token|secret|authorization/i.test(w), "有把凭据写进原生配置的路径：" + w);
   }
-  /* v124：超时跟着配置走（llmEffTimeoutMs）—— App 内把读超时调大时页面等得更久。
-     不变量的新形态：文案与 setTimeout 用的是**同一个函数**，说出的秒数和实际等的数
-     永远一致；页面比原生读超时晚 15 秒的设计缓冲收在 llmEffTimeoutMs 内部，不在调用点。 */
-  assert.ok(/setTimeout\(\(\) *=> *llmTimeout\(LLM\.id\), *llmEffTimeoutMs\(\)\)/.test(block),
-    "计时器没有走 llmEffTimeoutMs()：文案里的「等满 N 秒」和实际等的数会不一样");
-  assert.ok(/LLM\.turn\.err = "等满 " \+ Math\.round\(llmEffTimeoutMs\(\) \/ 1000\)/.test(block)
-    || /等满 " \+ Math\.round\(llmEffTimeoutMs\(\) \/ 1000\)/.test(block),
-    "超时文案不是用 llmEffTimeoutMs() 算的秒数：说的和等的是两个数");
-  assert.ok(!/LLM_TIMEOUT_MS *[+-] *[0-9]/.test(block), "调用点上不许现拼缓冲：同一形状两处各写一遍迟早对不上");
+  /* F13 发问 UI 已下线：计时器与「等满 N 秒」的调用点一并移除，
+     但 llmEffTimeoutMs() 与提示口径仍留在契约桩里，供回调落定时使用。 */
+  assert.ok(/function llmEffTimeoutMs\(\)/.test(block), "超时口径函数没了：结果区的秒数会没依据");
   assert.ok(/window\.__llmCfg = function \(msg\)/.test(block),
     "原生回的那句「这次没保存」没有入口显示，用户只会觉得点了没反应");
   assert.ok(/if \(m\) *toast\(m/.test(block), "__llmCfg 收到 msg 却没显示出来");
@@ -1354,77 +1347,6 @@ test("T3 配置交出去的是那份清单；超时用的是常量；原生回�
 
 /* 铁律 #5 在 UI 上的落点：这一句的文案必须一直挂着（等待中也挂），
    否则用户看到的是「重试」这颗按钮而没有「这次也要钱」的提示。 */
-test("T3 铁律 #5：重发消息挂在发起之后的每一屏，代码里没有自动重发", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
-  const block = src.slice(i, j);
-  assert.ok(/LLM\.costWarn = llmCanRetry\(LLM\)/.test(block), "发起时没记下「这是第 N 次发」");
-  const note = block.match(/LLM\.costWarn \? `([^`]*)`/);
-  assert.ok(note, "计费提示这一行不在");
-  assert.ok(/计费/.test(note[1]) && /不会自己重发/.test(note[1]), note && note[1]);
-  assert.ok(!/costWarn[^\n]*&&[^\n]*llmCanRetry/.test(block),
-    "提示被 llmCanRetry 二次门住：请求在飞的这一屏正好不显示");
-  /* 代码路径里除了用户点发起，没有任何地方再调 ask */
-  assert.equal((block.match(/\bb\.ask\(/g) || []).length, 1, "ask 的调用点不止一处");
-});
-
-/* ---- v65 多轮问答的页面侧接线 ----
-   上面那组 T3 测试钉的是「一轮」的形状，这一组钉的是「接着问」的形状：
-   上文真的进了请求、闸门排在动手之前、重试与清空都只由人点。
-   全是静态扫描 —— app.js 里没有 DOM 跑不起来（真机/浏览器实况在本地场景脚本里，不在 CI）。 */
-function t3Slice() {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
-  assert.ok(i > 0 && j > i, "T3 代码块的位置变了，切片失败");
-  return { src, block: src.slice(i, j) };
-}
-
-test("v65 多轮：上文真的进了这一轮的 input，而发送点仍然只有一处", () => {
-  const { block } = t3Slice();
-  assert.ok(/input: *llmRoundInput\(LLM\.turns, *q/.test(block),
-    "input 不带上文了：多轮变成每轮都失忆，用户看到的历史只是给自己看的");
-  assert.ok(/LLM\.turns\.push\(LLM\.turn\)/.test(block), "落定的轮次没有进上文");
-  assert.equal((block.match(/\bb\.ask\(/g) || []).length, 1, "ask 的调用点不止一处");
-});
-
-test("v65 轮次闸门排在动手之前，失败与超时那轮也记进上文", () => {
-  const { block } = t3Slice();
-  const gate = block.indexOf("llmBudget(llmUsed())");
-  const push = block.indexOf("LLM.turns.push(LLM.turn)");
-  const ask = block.indexOf("b.ask(");
-  assert.ok(gate > 0 && push > gate && ask > push,
-    `顺序应是「先拦额度 → 再落上文 → 最后发」，现在是 gate=${gate} push=${push} ask=${ask}`);
-  assert.ok(/if \(!bg\.ok\) return toast\(bg\.why/.test(block), "拦到了却没告诉用户为什么");
-  /* 这条是从浏览器场景里抓出来的：额度检查排在空文本检查后面时，到额的这一屏
-     点下去回的是「先写一句要问的话」——框里写什么都发不出去，那句话是假话。 */
-  assert.ok(block.indexOf("llmBudget(llmUsed())") < block.indexOf('if (!q) return toast("先写一句要问的话"'),
-    "额度拦在空文本之后：到数时用户听到的是「先写一句」而不是「为什么不能再发」");
-  assert.ok(/LLM\.turn\.err = "等满/.test(block), "超时那轮进上文时得写明「没回」，不许留个空答案");
-  assert.ok(/if \(LLM\.turn\) LLM\.turn\.err = LLM\.err;/.test(block), "失败那轮没记进上文：下一轮不知道上一轮没答上");
-});
-
-test("v65 重试只挂在失败的那一轮，清空上文是手点的", () => {
-  const { src, block } = t3Slice();
-  assert.ok(/const retryable = !run && !!LLM\.turn && \["error", "timeout", "cancelled"\]\.includes\(LLM\.phase\)/.test(block),
-    "重试按钮的门变了：拿到答案那一轮也给重试，就是白给用户一个再花一次钱的入口"
-    + "（v76 起「人取消」的那一轮也在门里：要再发得人自己点，那一发是新的一次计费）");
-  assert.match(block, /function llmRetry\(\)[\s\S]{0,300}llmSend\(LLM\.turn\.q\)/);
-  assert.ok(/onclick="llmClearChat\(\)"/.test(block) && /onclick="llmRetry\(\)"/.test(block), "两颗新按钮没画进弹层");
-  assert.ok(/if \(LLM\.phase === "running"\) return toast\("这一轮还在等/.test(block),
-    "请求在飞时清空会把正在等的那轮抹掉，回传回来找不到 id 就当没发生");
-  const k = src.indexOf("Object.assign(window, {");
-  const bridge = src.slice(k, src.indexOf("});", k));
-  for (const fn of ["llmAsk", "llmCancel", "llmRetry", "llmClearChat", "openLlm"])
-    assert.ok(bridge.includes(fn), "内联入口没挂回 window：" + fn);
-});
-
-
-/* ---- v76 · 取消这一轮（llmCancel）----
-   这一节钉的四件事都是「看着对、其实会伤人」的形态：
-     1) 取消只是不再等，不是撤回 —— 屏上必须说「可能已经计费」，不许说成没花钱；
-     2) 摘掉 id 必须发生在调桥之前 —— 否则刚好读完的那一班会把「已取消」翻成答案；
-     3) 按钮只在真在等的时候出现 —— 落定了还给点，就是一个骗手指的空动作；
-     4) 代码路径里没有任何地方自己再 ask() 一遍（铁律 #5）。 */
 test("v76 取消：先摘 id 再调桥，落定的轮次不给点", () => {
   const { src, block } = t3Slice();
   const head = src.split("function llmCancel()")[1].slice(0, 1200);
@@ -1489,33 +1411,6 @@ test("v77 npm run check 里必须有语法这一步（漏一次就白屏一次�
     "语法脚本少了要查的那几类文件");
 });
 
-test("v65 会话只留内存：新字段挂在 LLM 上，屏幕上也是这么写的", () => {
-  const { block } = t3Slice();
-  assert.ok(/turns: \[\], turn: null/.test(block),
-    "会话字段没挂在 LLM 上（散成全局变量就没人管它的生命周期了）");
-  assert.match(block, /上文只在<[^>]*>这台机器的内存<\/b>里/);
-  assert.ok(!/LLM\.turns *= *JSON\.parse/.test(block), "会话从存储里读回来了：那就不叫只留内存");
-});
-
-test("v65 屏上写的轮次上限就是模块里那个常量，没有第二处硬编码", () => {
-  const { block } = t3Slice();
-  const hard = (block.match(/(\d+)\s*轮/g) || []).map(s => s.trim());
-  assert.deepEqual(hard, [], "文案里出现写死的「N 轮」，改上限时这里不会跟着变：" + hard.join("、"));
-  assert.ok(block.includes("LLM_MAX_ROUNDS"), "轮次上限没用模块里那个常量");
-  assert.ok(block.includes("llmBudget"), "闸门没用 llmBudget，而是页面自己数了一遍轮数");
-});
-
-/* ---- v66：带上我的台账（勾了才给）----
-   钉的是「数据要出机器」这条路上的四件事：默认关、只有勾了才拼、拼出来只有白名单、
-   金额跟随本机「隐藏金额」。快照文本本身的规矩在 tests/llm.test.mjs 里。 */
-function snapItemsFn(block) {
-  const k = block.indexOf("function llmSnapItems()");
-  assert.ok(k > 0, "llmSnapItems 不在了：快照的入参来源变成隐式的了");
-  const end = block.indexOf("\n}\n", k);
-  assert.ok(end > k, "llmSnapItems 的函数体切不出来");
-  return block.slice(k, end);
-}
-
 test("v66 默认不带台账：开关挂在内存里的 LLM 上，没写进任何本机存储", () => {
   const { block } = t3Slice();
   assert.match(block, /withData: *false/, "默认值不是关：一进弹层就把台账往外发");
@@ -1524,70 +1419,7 @@ test("v66 默认不带台账：开关挂在内存里的 LLM 上，没写进任�
   assert.ok(!/llmSnap(Text|Items)\s*=|let +snap|var +snap/.test(block), "快照状态没挂在 LLM 上");
 });
 
-test("v66 只有勾了才拼快照，没勾时发出去的是光的一句问题", () => {
-  const { block } = t3Slice();
-  assert.match(block, /const snap = LLM\.withData \? llmSnapText\(\) : "";/,
-    "快照不再跟着开关走：那就是每次都把台账发出去");
-  assert.match(block, /input: *llmRoundInput\(LLM\.turns, *q, *snap\)/,
-    "拼好的 snap 没进 input：勾了等于没勾");
-  const toggle = block.indexOf("const snap = LLM.withData");
-  const ask = block.indexOf("b.ask(");
-  assert.ok(toggle < ask, "快照在发送之后才拼，那这一屏发出去的东西和用户看见的不是一回事");
-});
-
-test("v66 快照的入参只从持仓算出来，不碰同步与凭据那几样", () => {
-  const { block } = t3Slice();
-  const items = snapItemsFn(block);
-  assert.match(items, /position\(p\)/, "持仓数不从 position() 来：快照会和屏幕上看到的对不上");
-  for (const w of ["SYNC", "localStorage", "token", "Key", "cfg"]) {
-    assert.ok(!items.includes(w), "入参里碰了 " + w + "：白名单之外的东西一旦进参数就有漏出去的机会");
-  }
-});
-
-test("v66 金额位跟随本机「隐藏金额」，屏幕上藏掉的数不许从这条路上漏", () => {
-  const { block } = t3Slice();
-  assert.match(block, /hide: *!!DATA\.settings\.hideAmount/,
-    "快照不再读 hideAmount：用户藏了金额，模型照样拿到份额与成本");
-  assert.match(block, /DATA\.settings\.hideAmount \? " · 金额按本机「隐藏金额」隐去"/,
-    "藏了金额却没在屏上说明，用户会以为模型拿到了真数");
-});
-
-test("v66 发之前先把「本轮要带什么」写在屏幕上，勾与不勾都是实话", () => {
-  const { block } = t3Slice();
-  assert.match(block, /<input type="checkbox" id="llmData"[\s\S]{0,80}onchange="llmDataToggle\(\)"/,
-    "勾选框的入口变了：改了状态不重画，屏幕上那句「本轮会带上」就是上一轮的");
-  assert.match(block, /\$\{llmSnapLine\(\)\}/, "没把本轮要带的只数与字数写出来");
-  assert.match(block, /现在没带台账数据：模型只听得到你敲进框里那一句/, "没勾时说得含糊：模型到底看见什么得写明");
-  /* v104：内部重绘统一走 llmRepaint()（按 host 分派，债市页不会被换回模型接入页）。
-     断言语义不变：开关拨了必须重画当前弹层；只是调用名随分派层同步。 */
-  assert.match(block, /function llmDataToggle\(\)[\s\S]{0,200}\bllmRepaint\(\);/,
-    "开关拨了不重画弹层");
-  const k = block.indexOf("Object.assign(window, {");
-  assert.ok(k === -1 || block.slice(k).includes("llmDataToggle"), "内联入口没挂上 llmDataToggle");
-});
-
-test("v66 给模型的指令是实话：没给到的就说没给到", () => {
-  const { block } = t3Slice();
-  assert.match(block, /instructions: *"回答只依据这条消息里给出的台账快照与上文/,
-    "指令退回 v64 那句「只根据台账数据回答」：可快照是可选的，那句话在没勾时是假话");
-  assert.match(block, /没给到的信息就说没给到/, "指令没拦住编：模型拿不到数据时最擅长补一个像样的数");
-  assert.ok(!/instructions: *"只根据/.test(block), "又写回无条件的那句了");
-});
-
-test("v66 屏上的只数与字数上限用模块常量，没有第二处硬编码", () => {
-  const { block } = t3Slice();
-  const hard = (block.match(/(\d+)\s*(只|字)/g) || []).map(s => s.trim());
-  assert.deepEqual(hard, [], "文案里写死了「N 只 / N 字」：" + hard.join("、"));
-  assert.ok(block.includes("LLM_SNAPSHOT_MAX_ITEMS"), "只数没用模块里那个常量");
-});
-
-/* ---- v67（R1）：协议形制 —— 页面只交一个选择，形状只在原生拼 ----
-   星火这类 OpenAI 兼容网关要的是 Chat Completions（messages[] + /chat/completions），
-   而壳里那份是 Responses 形制。这一节钉的四件事：
-     · 「协议」这一行只在认这个键的壳上画 —— 设了不生效比不给这一项更坏；
-     · 判定看的是 getConfig 的 JSON 里键在不在，不是版本号、也不是值对不对；
-     · apiStyle 只在能画出来的时候才发出去，旧壳连这个键都不发；
-     · 页面不许自己拼 messages —— 同一个形状两处各写一遍迟早对不上，错了那一份在花钱。 */
+/* T3 函数切片helper：契约桩仍需逐字读 llmCanStyle / llmSaveCfg 的函数体。 */
 function t3Fn(block, name) {
   const k = block.indexOf("function " + name + "(");
   assert.ok(k > 0, name + " 不在了：这一版的入口变了");
@@ -1595,18 +1427,6 @@ function t3Fn(block, name) {
   assert.ok(end > k, name + " 的函数体切不出来");
   return block.slice(k, end);
 }
-
-test("v67 「协议」这一行只在认这个键的壳上画，旧壳换成一句实话", () => {
-  const { block } = t3Slice();
-  assert.match(block, /const canStyle = llmCanStyle\(\);/, "没先问这台壳认不认就画选择器");
-  assert.match(block, /\$\{canStyle \? `<div class="field"><label>协议形制/, "选择器不再跟着能力走");
-  assert.match(block, /还不支持换协议（更新 App 之后这一项才会出现）/, "旧壳上没说明白：这一项怎么不见了");
-  const gate = block.indexOf("${canStyle ?");
-  const sel = block.indexOf('<select id="llmStyle">');
-  const other = block.indexOf("还不支持换协议");
-  assert.ok(gate > 0 && sel > gate && other > sel,
-    `「无这一项」那段文案不该出现在 canStyle 为真的分支里：gate=${gate} sel=${sel} cap=${other}`);
-});
 
 test("v67 能力判的是键在不在 —— 不比版本号，也不按值猜", () => {
   const { block } = t3Slice();
@@ -1639,59 +1459,16 @@ test("v67 协议值只认那两个，认不出的回 responses 而不是原样�
     "自由文本原样转发了：值应当收敛到两个，别把「未知」发给端点");
 });
 
-test("v67 选择器不新增 window 上的入口，保存还是走那一个按钮", () => {
-  const { block } = t3Slice();
-  assert.match(block, /<select id="llmStyle">/, "选择框上挂了新属性：多一个入口就多一处能走歪的路");
-  assert.ok(!/onchange="llmSave/.test(block), "选择框自己就保存：改一个键发一次，保存不再是那一个动作");
-  assert.match(block, /onclick="llmSaveCfg\(\)"/, "保存那颗按钮不在了");
-  const k = block.indexOf("Object.assign(window, {");
-  assert.ok(k === -1 || block.slice(k).includes("llmSaveCfg"), "内联入口没挂上 llmSaveCfg");
-});
-
-test("v67 发给桥的还是 input 与 instructions 两样，形状没往页面挪", () => {
-  const { block } = t3Slice();
-  assert.ok(!block.includes('"messages"'), "页面开始拼 messages[] 了：形状在两侧各写一遍迟早对不上");
-  assert.ok(!/"tools"|"stream"|role *: *"system"/.test(block), "请求体构造挪进页面了 —— 那一份是花钱的请求");
-  assert.match(block, /input: *llmRoundInput\(LLM\.turns, *q, *snap\)/,
-    "v65/v66 那条 input 的组装变了：多轮或快照其中一路断了");
-  assert.equal((block.match(/\bb\.ask\(/g) || []).length, 1, "ask 的调用点不止一处");
-});
-
-test("v67 保存成功的提示说的是真的存了什么", () => {
-  const { block } = t3Slice();
-  const fn = t3Fn(block, "llmSaveCfg");
-  /* v124：新增了「收进边界」与「请求时长」两档，但不变量不变 ——
-     旧壳（canStyle/canTimeout 都 false）只能报「已保存端点与模型」，
-     多报「协议」「时长」就是假话；收进边界必须明说，不能装作存的就是用户填的数。 */
-  assert.match(fn, /canStyle \? "已保存端点、模型与协议" : "已保存端点与模型"/,
-    "旧壳上报「已保存协议」：那一句是假话");
-  assert.match(fn, /canTimeout \? "已保存端点、模型与请求时长"/,
-    "存了请求时长却不报告：用户不知道这次保存多带了两个键");
-  assert.match(fn, /clamped \? "已保存（有超出一边界的数值已收进允许范围）"/,
-    "数值被悄悄收进边界却不说：用户会以为存的就是他填的那个数");
-});
-
-/* ---- v124 · P0：grounding 判据的消费与横幅 ---- */
 test("v124 横幅只认 llmParse 的 grounding；检索关着不显示，判据函数不许自己造", () => {
   const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const fn = src.slice(src.indexOf("function groundBannerHtml"), src.indexOf("function llmStatusLine()"));
+  const fn = src.slice(src.indexOf("function groundBannerHtml"), src.indexOf("function llmSaveCfg()"));
   assert.ok(fn.includes("function groundBannerHtml"), "groundBannerHtml 不在了：横幅判据散落或被删");
   assert.match(fn, /search === false.{0,6}return ""/, "检索关着还挂横幅是噪音：研判按契约不联网");
   assert.match(fn, /xfBannerHtml\(/, "横幅没有走 websearch.js 的统一渲染：同一形状两处各写一遍");
   assert.match(fn, /XF_UNGROUNDED/, "未联网那句定语不在了：假成功必须写明不可作事实依据");
-  /* llmSetSearch 整份覆盖时必须带上请求时长，否则改检索开关会把 readMs/budgetMs 清回默认 */
-  const setStart = src.indexOf("function llmSetSearch");
-  const setSearch = src.slice(setStart, src.indexOf("\nfunction ", setStart + 5));
-  assert.match(setSearch, /out\.readMs = Number\(c\.readMs\)/,
-    "llmSetSearch 不带 readMs：调过 180 秒之后点一下「关掉检索」，超时又变回默认 —— 像设置自己会变");
-  assert.match(setSearch, /out\.budgetMs = Number\(c\.budgetMs\)/, "budgetMs 同理");
-});
-
-test("v67 屏上仍然写着真实端点没实测（铁律 #10 —— 拿到真凭据前这句不许撤）", () => {
-  const { block } = t3Slice();
-  assert.match(block, /真实端点仍未实测/, "把「没实测」这句撤了：页面上看着像已经验过线上");
-  assert.ok(!/已实测|实测过了|验证过的端点/.test(block), "文案说成了实测过");
-  assert.match(block, /认不得就明说认不得/, "降级那句不在了");
+  /* llmSetSearch 检索开关 UI 已随 B7 下线；整份覆盖的口径改由 llmSaveCfg 的 cfgOut 承接。 */
+  const t3 = src.slice(src.indexOf("T3 · 模型接入"), src.indexOf("/* 粘贴内容 → 产品键"));
+  assert.match(t3, /cfgOut\.readMs = r;/, "配置桩没带 readMs：检索开关的配置口径丢了");
 });
 
 test("v69 __llmDone 只经由 llmMetaOf 读元信息，那句兜底话不许当文案发出去", () => {
@@ -1844,34 +1621,6 @@ test("fetchStatus：产品代码与登记编码各归各的判据", () => {
 
 /* ---------- v113：检索开关整份覆盖的语义 ---------- */
 
-test("v113：改检索开关必须整份带上端点与模型（setConfig 是整份覆盖）", () => {
-  /* 原生 LlmBridge.setConfig 认四个键，缺哪个就把哪个清成默认值。
-     只写 {search:false} 会把 baseUrl / model 一起清掉 —— 用户点完「关掉检索」，
-     下一发得到的是「还没配端点」。这条守的就是这个。 */
-  const i = APP_SRC.indexOf("function llmSetSearch(");
-  assert.ok(i > 0, "没有 llmSetSearch");
-  const body = APP_SRC.slice(i, APP_SRC.indexOf("\nfunction ", i + 10));
-  assert.match(body, /baseUrl:\s*c\.baseUrl/, "没带上端点：会被清空");
-  assert.match(body, /model:\s*c\.model/, "没带上模型：会被清空");
-  assert.match(body, /search:\s*!!on/, "没写检索开关本身");
-  assert.match(body, /apiStyle/, "新壳的协议选择会被一起清掉");
-});
-
-
-
-/* ---------- v115：切页面不打断生成的请求 ---------- */
-
-test("v115：弹层重绘不许再用 closeSheet —— 那是退一格历史，真机上会重载文档", () => {
-  /* 这是本次 bug 的根因：render*Sheet 每重绘一次就 history.back() 一次。
-     浏览器里同文档退栈看不出问题，WebView 上 goBack 落到初始条目会重新加载文档，
-     JS 上下文重建 —— 正在跑的那一发回来时没人接得住，用户看到的就是「切页面就打断」。
-     openSheet 本身已经做了「换内容 + 显示 + 该压哨兵时压一条」，够用。 */
-  for (const fn of ["renderLlmSheet"]) {
-    /* 只认「独立成行的调用」：注释里解释这件事时当然会写到这个名字 */
-    assert.ok(!/^\s*closeSheet\(\);\s*$/m.test(fnBody(fn)), fn + " 里又在重绘时退栈了");
-  }
-});
-
 test("v115：取消按钮之外不许调 cancel", () => {
   /* cancel 是「不再等」，不是「撤回」，可能已经计费 —— 这种决定只能由人做。
      切页面、关弹层、换宿主、重绘，任何一条自动路径都不许碰它。 */
@@ -1886,36 +1635,6 @@ test("v115：取消按钮之外不许调 cancel", () => {
     "有 cancel 调用落在了取消按钮之外的位置");
 });
 
-test("v115：发请求前先记账 —— 反过来的话，文档在 ask 返回前被回收就认不回了", () => {
-  const l = fnBody("llmSend");
-  assert.ok(l.indexOf('inflightWrite("llm"') > 0, "llmSend 没有记「在路上」");
-  assert.ok(l.indexOf('inflightWrite("llm"') < l.indexOf("b.ask("), "记账必须早于 b.ask");
-});
-
-test("v115：落定 / 取消 / 超时都要把「在路上」这条记录清掉", () => {
-  /* 不清的话，下次启动会认领一条早就不存在的请求，用户白等 90 秒。 */
-  assert.match(fnBody("llmCancel"), /inflightClear\("llm"\)/);
-  assert.match(fnBody("llmTimeout"), /inflightClear\("llm"\)/);
-  const kDone = APP_SRC.indexOf("window.__llmDone = function");
-  assert.ok(kDone > 0);
-  assert.match(APP_SRC.slice(kDone, kDone + 2600), /inflightClear\("llm"\)/);
-});
-
-test("v115：页面起来时要接回还在路上的那一发", () => {
-  assert.match(APP_SRC, /function llmInflightAdopt\(/);
-  const i = APP_SRC.indexOf("(function init()");
-  const head = APP_SRC.slice(i, i + 800);
-  assert.match(head, /llmInflightAdopt\(\)/, "init 没有接回追问");
-});
-
-test("v115：弹层关了就不许再画 —— 画一次就是替用户把窗口弹回来", () => {
-  assert.match(fnBody("llmRepaint"), /sheetOpen\(\)/, "llmRepaint 没守门");
-});
-
-
-/* 版本闭包不在这里钉：scripts/check-version.sh + handlers 的版本钉子总测是唯一权威（v97 纪律）。 */
-
-/* ---- v128 · 额度监控（微众货架 + 我的产品池）：网页层只做配置/展示，抓数/常驻/通知归 Java 前台服务 ---- */
 test("v128 监控职责边界：网页层不设 JS 定时轮询、不直连微众，后台常驻/通知归 Java 前台服务", () => {
   const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
   /* v129：阶段 1 探测（QUOTA_ST）已下线，切片终点改用 renderMonitor() 这个稳定锚点 */

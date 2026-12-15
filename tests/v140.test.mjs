@@ -1,7 +1,6 @@
 /* v140 · P1 + P2 入口设计详细方案专项回归
-   （P1-4 / P1-5 / P2-C AI 研判条目已随 B4 删除，债市 P2-A 条目已随 B5 删除；LLM 条目保留）
-   P2-A 债市弹层去对话框（只行情 + 复制问句）
-   P2-B LLM.askCtx 回投解耦（host 保留兼容测试，askCtx 为实际路由）
+   （P1-4 / P1-5 / P2-C AI 研判条目已随 B4 删除，债市 P2-A 条目已随 B5 删除；
+     P2-B LLM.askCtx 回投解耦随 B7 删除 F13 UI 一并收敛）
    版本比对动态，不写死 vNN。 */
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -18,24 +17,6 @@ function body(fn) {
 }
 
 /* ---------- P1 ---------- */
-
-/* ---------- P2-B：askCtx 回投解耦 ---------- */
-test("P2-B-1 LLM 有 askCtx，llmRepaint 按 ctx 回投，host 三态字面保留兼容旧测试", () => {
-  assert.ok(/askCtx: null/.test(app), "LLM 缺 askCtx 字段");
-  assert.ok(app.includes("function llmAskFrom("), "缺 llmAskFrom 登记入口");
-  const rp = body("llmRepaint");
-  assert.ok(rp.includes("LLM.askCtx"), "llmRepaint 未按 askCtx 回投");
-  assert.ok(rp.includes("LLM.askCtx.repaint()"), "llmRepaint 未调用登记的回投函数");
-  // 兼容：market-page.test.mjs 仍钉 host 三态字面，必须保留
-  assert.ok(rp.includes('LLM.host === "market"'), "host 字面被删会破坏旧测试");
-});
-
-test("P2-B-2 两处提问入口各自登记 askCtx（llm / inflight 恢复）", () => {
-  const la = body("llmSend");
-  assert.ok(la.includes("llmAskFrom("), "追问发送未登记 askCtx");
-  const ia = body("llmInflightAdopt");
-  assert.ok(ia.includes("llmAskFrom("), "追问恢复未登记 askCtx");
-});
 
 /* ---------- 版本钉（动态） ---------- */
 test("V-1 版本钉 APP_VER 与 CACHE 同版本，专项进双清单", () => {
