@@ -79,7 +79,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v149";
+const APP_VER = "v150";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -1219,8 +1219,6 @@ function renderSet() {
     : `<div class="note b">${esc(syncCardText())}${syncShellOld() ? "<br><b>这台机器的 App 还是旧壳（不认识本机加密区第四槽）：先更新 App，再用数据同步。</b>" : ""}<br>仓库与数据文件已预填，改它们请在弹层「高级」里。</div>`;
   syncStateView();
   syncAppOnly();
-  renderAixhub();
-  renderLedgerme();
   renderNotify();
 }
 
@@ -5988,9 +5986,9 @@ async function importFullBackup() {
    ⚠️ 新增内联 handler 时必须同步加进这个清单 ——
    tests/handlers.test.mjs 会扫描 index.html / app.js 里的内联调用做双向校验。 */
 Object.assign(window, {
-  addNav, aixhubCheckNow, aixhubLoginFlow, aixhubLogout, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
+  addNav, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
-  exportFullBackup, go, importFullBackup, ledgermeCheckNow, ledgermeLoginFlow, ledgermeLogout, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
+  exportFullBackup, go, importFullBackup, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,

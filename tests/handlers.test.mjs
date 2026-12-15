@@ -37,10 +37,20 @@ function bridgedNames(src) {
   return new Set(src.slice(i, j).split("{", 2)[1].split(",").map(s => s.trim()).filter(Boolean));
 }
 
+/* v150 · B8：秒讯/净值账本的设置页入口整节下线，6 个登录/检查 handler 不再挂 window。
+   但 renderAixhub()/renderLedgerme() 的函数体作为原生桥契约桩原样保留
+   （app_core.test.mjs 的安全契约钉住其中的 onclick 与旧壳分支），静态扫描仍会
+   读到这些 onclick 字面量。它们没有活的调用方，所以在「内联 → 导出」方向豁免；
+   「导出 → 内联」方向不豁免，清单里多挂一个照样报错。 */
+const RETIRED_STUB_HANDLERS = new Set([
+  "aixhubCheckNow", "aixhubLoginFlow", "aixhubLogout",
+  "ledgermeCheckNow", "ledgermeLoginFlow", "ledgermeLogout",
+]);
+
 test("每个内联 onclick/oninput 入口都挂到了 window", () => {
   const need = new Set([...inlineNames(app), ...inlineNames(html)]);
   const have = bridgedNames(app);
-  const missing = [...need].filter(n => !have.has(n));
+  const missing = [...need].filter(n => !have.has(n) && !RETIRED_STUB_HANDLERS.has(n));
   assert.deepEqual(missing, [], `这些内联入口没有 window 桥接，点击会 ReferenceError:\n  ${missing.join("\n  ")}`);
 });
 

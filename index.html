@@ -1002,20 +1002,6 @@ details.card:not([open]) > summary{margin-bottom:0}
       <div id="setSyncBox"></div>
       <button class="btn gh full" style="margin-top:12px" onclick="openSync()">配置同步</button>
     </details>
-    <!-- 秒讯 / 净值账本：两个站都不给跨域许可（实测响应里没有 Access-Control-Allow-Origin，
-         预检直接 501），只有 App 内的本机桥能发这个请求。网页版整节收掉 ——
-         留个点了只会回「仅 App 可用」的按钮，等于让用户白跑一趟。
-         v78 起秒讯的登录态存在 App 的本机加密区（Android Keystore），页面不再保存它；
-         v79 起净值账本的 Cookie 同样进加密区（SecretStore 第三个槽）——
-         浏览器里同样没有能安全放这种东西的地方，所以这两条路径只在 App 内成立。 -->
-    <details class="card app-only set-collapse">
-      <summary><h2>秒讯净值（可选）</h2></summary>
-      <div id="aixhubBox"></div>
-    </details>
-    <details class="card app-only set-collapse">
-      <summary><h2>净值账本（可选）</h2></summary>
-      <div id="ledgermeBox"></div>
-    </details>
     <!-- v130：用户需求 2 —— 「新净值提醒」收进可折叠区块（与上两节同一套 set-collapse
          手势）；App 内点「开启通知」不再弹「此环境不支持通知」，改走原生系统通知
          （mode:"notify-*" 由 NavBridge 在 Java 层拦截，与 monitor-* 同一套口径）。 -->

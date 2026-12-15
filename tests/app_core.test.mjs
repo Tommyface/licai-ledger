@@ -801,7 +801,7 @@ test("弹层：同一拍里先关再开，新弹层不许被上一次退栈关�
    Access-Control-Allow-Origin；ledgerme 一样）。产品决定是「网页端不做这个功能」，
    那网页版就不该摆着两个点了只会回一句「仅 App 可用」的按钮。 */
 
-test("秒讯/净值账本：网页版整节收掉，靠 <html>.inApp + CSS，不靠逐个 display:none", () => {
+test("秒讯/净值账本：设置页前端入口整节移除（v150 · B8），CSS 兜底规则保留", () => {
   const sync = fnBody("syncAppOnly");
   /* v59 起「在不在 App 里」是三层判定（本机壳 origin / 桥 / 认出来过就记住），
      这条只钉住「类是由它决定的」这件事，具体三层见下面的 v59 测试 */
@@ -813,11 +813,12 @@ test("秒讯/净值账本：网页版整节收掉，靠 <html>.inApp + CSS，不
   assert.ok(/syncAppOnly\(\)/.test(fnBody("renderSet")), "renderSet 没同步这个类");
   assert.ok(/syncAppOnly\(\)/.test(fnBody("renderAixhub")), "renderAixhub 没同步");
   assert.ok(/syncAppOnly\(\)/.test(fnBody("renderLedgerme")), "renderLedgerme 没同步");
-  /* 卡片标题是 index.html 里的静态 HTML：藏必须发生在 CSS，等 JS 填内容再藏会闪 */
+  /* v150 · B8：两个 app-only 卡片连同上方注释从 index.html 整节删除 ——
+     页面不再摆「点了只会回一句仅 App 可用」的入口。CSS 规则保留给老缓存兜底。 */
   assert.ok(/html:not\(\.inApp\) \.app-only\{display:none\}/.test(HTML55),
     "index.html 里没有 html:not(.inApp) .app-only 这条规则");
-  const cards = HTML55.match(/<details class="card app-only[^"]*">[\s\S]{0,120}?id="(aixhubBox|ledgermeBox)"/g) || [];
-  assert.equal(cards.length, 2, "两个 App 专属卡片没都带上 app-only 类");
+  const cards = HTML55.match(/id="(aixhubBox|ledgermeBox)"/g) || [];
+  assert.equal(cards.length, 0, "设置页又出现了秒讯/净值账本的前端入口卡片");
 });
 
 test("秒讯/净值账本：网页版不渲染内容，也不起那个 6 小时一次的自动检查", () => {
