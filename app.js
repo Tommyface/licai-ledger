@@ -70,6 +70,8 @@ import { xfBannerHtml, XF_NO_CITATIONS, XF_UNGROUNDED } from "./js/core/websearc
 import WEBANK_SHELF from "./js/core/webank-shelf.js";
 import { matchShelf, shelfTags, shelfClass, agentBanks, hasAgents, groupedFields,
   shelfMeta, shelfFreshness } from "./js/core/webank.js";
+/* B10-T1：收益计算纯函数簇从 app.js 拆出；界面常量与渲染层仍在 app.js。 */
+import { dateShift, annualNArr, navStats, sinceAnnual, lastNum } from "./js/domain/yield-calc.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -85,7 +87,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v151";
+const APP_VER = "v152";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -2468,54 +2470,6 @@ function saveFromLink() {
    ============================================================ */
 const PROD_RANGES = [["1m", "近1月", 30], ["3m", "近3月", 90], ["6m", "近6月", 180], ["1y", "近1年", 365], ["all", "成立来", 0]];
 
-/* YYYY-MM-DD ± days（自然日），返回同格式 */
-function dateShift(ymd, days) {
-  const d = parseDate(ymd);
-  d.setDate(d.getDate() + days);
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-}
-/* N 日年化序列（与净值序列等长对齐；基准 = N 个自然日前最近的一条披露净值。
-   旧实现按「前 N 条披露」回退，工作日披露下 7 条 ≈ 9-10 天再 ÷7，年化系统性高估
-   约 30% —— 2026-09-15 审查修正为自然日锚定。样本不足处 null，绝不伪造。） */
-function annualNArr(dates, vals, n) {
-  return vals.map((v, i) => {
-    if (i < n) return null;
-    const bd = dateShift(dates[i], -n);
-    let base = null;
-    for (let j = i; j >= 0; j--) {
-      if (dates[j] <= bd) { base = Number(vals[j]); break; }
-    }
-    return base > 0 ? (v / base - 1) / n * 365 : null;
-  });
-}
-/* 一组净值指标（全部与 vals 等长对齐） */
-function navStats(p) {
-  const s = navSeries(p);
-  const dates = s.map(x => x[0]);
-  const vals = s.map(x => Number(x[1]));
-  /* v68 口径变更（用户定）：万份收益 = (今 − 上一披露日) × 10000，整段累计，不按自然日摊平。
-     理由是可对账：万收 × 份额 ÷ 10000 恒等于当日盈亏，详情页、收益明细、盈亏三处一把尺子；
-     旧口径摊平之后谁都对不上谁（诚享7天29号 2026-11-02：摊平 −3.8967 / 明细 −11.53 / 盈亏 −80.92）。
-     ★ 代价照实写：跨周末或长假的那一格含整段涨跌，周一的万收是几天累计 —— 这是选择，不是遗漏。
-     gap 把间隔自然日数一起带出去，屏上必须写明本段几天，不许让人以为是一天的数。 */
-  const wan = vals.map((v, i) => (i === 0 ? null : (v - Number(vals[i - 1])) * 10000));
-  const gap = dates.map((d, i) => (i === 0 ? null : Math.max(dayDiff(dates[i - 1], d), 1)));
-  return { dates, vals, wan, gap, a7: annualNArr(dates, vals, 7), a14: annualNArr(dates, vals, 14), a30: annualNArr(dates, vals, 30) };
-}
-/* 成立以来年化（单一数值） */
-function sinceAnnual(stats) {
-  const { dates, vals } = stats;
-  if (vals.length < 2) return null;
-  const a = Number(vals[0]), b = Number(vals[vals.length - 1]);
-  const days = dayDiff(dates[0], dates[dates.length - 1]);
-  if (!(a > 0) || days <= 0) return null;
-  return (b / a - 1) / days * 365;
-}
-/* 末位有效值（叠加指标可能末端为 null） */
-function lastNum(arr) {
-  for (let i = arr.length - 1; i >= 0; i--) if (arr[i] !== null && isFinite(arr[i])) return arr[i];
-  return null;
-}
 
 /* 内联 SVG 双轴折线图：vals 走左轴（净值），ov 走右轴（叠加指标） */
 /* 纵轴标签格式化：净值图用四位小数（默认），月报的累计收益用元。

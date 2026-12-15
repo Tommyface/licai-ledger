@@ -22,8 +22,16 @@ const FILES = {
   sheet: "js/ui/sheet.js",
   "monthly-report": "js/ui/monthly-report.js",
   "backup-crypto": "js/domain/backup-crypto.js",
+  /* B10：四个核心模块的归属提前登记；文件还没落地时 PENDING 回退 app.js。 */
+  "yield-calc": "js/domain/yield-calc.js",
+  "svg-chart": "js/ui/svg-chart.js",
+  "app-update": "js/domain/app-update.js",
+  "gh-proxy": "js/core/gh-proxy.js",
 };
-const PENDING = new Set(["js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js"]);
+const PENDING = new Set([
+  "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
+  "js/domain/yield-calc.js", "js/ui/svg-chart.js", "js/domain/app-update.js", "js/core/gh-proxy.js",
+]);
 
 /** 逻辑名 → 真实文件路径（过渡期新模块未落地时回退 app.js） */
 export function fileOf(name) {
@@ -40,6 +48,18 @@ const FN_OWNER = {
   bkEncrypt: "backup-crypto", bkDecrypt: "backup-crypto",
   repLatest: "monthly-report", monthlyHintText: "monthly-report", openMonthly: "monthly-report",
   setRepMonth: "monthly-report", svgDonut: "monthly-report", renderMonthly: "monthly-report",
+  /* B10-T1：收益计算纯函数簇 */
+  dateShift: "yield-calc", annualNArr: "yield-calc", navStats: "yield-calc",
+  sinceAnnual: "yield-calc", lastNum: "yield-calc",
+  /* B10-T2：内联 SVG 折线图 */
+  svgChart: "svg-chart",
+  /* B10-T3：App 更新（原生更新桥 + Release 检查） */
+  checkApkUpdate: "app-update", applyApkUpdate: "app-update", renderUpdBox: "app-update",
+  localApkVersion: "app-update", nativeUpdateAvailable: "app-update", updBridge: "app-update",
+  nativeCanInstall: "app-update", openUnknownSources: "app-update", latestRelease: "app-update",
+  saveUpd: "app-update", maybeAutoUpdCheck: "app-update",
+  /* B10-T4：GitHub 请求代理 */
+  ghReq: "gh-proxy", ghBridge: "gh-proxy", ghAvailable: "gh-proxy",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));
@@ -70,6 +90,25 @@ export const uiFiles = () => exists("js/ui")
 export const uiSources = () => uiFiles().map(read);
 /** 隐藏金额这类全局扫描用的合并源：app.js + 所有 UI 模块 */
 export const webUiSource = () => [read("app.js"), ...uiSources()].join("\n");
+
+/** app.js + 全部 import 闭包的合并源。
+    遍历规则与 scripts/check-version.sh / 私有仓 verify-web.sh 逐字一致：
+    从 app.js 出发沿 `from "..."` 递归、path.normalize 归并、去重。
+    A1 的 token 契约与 v80 件套这类「全文件扫描」改读这里 ——
+    契约写进 js/ 模块后，原来只扫 app.js 的断言才不会漏检。 */
+export function webSource() {
+  const out = [], seen = new Set(), queue = ["app.js"];
+  while (queue.length) {
+    const f = path.normalize(queue.pop());
+    if (seen.has(f)) continue;
+    seen.add(f);
+    if (!exists(f)) continue;
+    const src = read(f);
+    out.push(src);
+    for (const m of src.matchAll(/from\s+"(\.[^"]+)"/g)) queue.push(path.join(path.dirname(f), m[1]));
+  }
+  return out.join("\n");
+}
 
 /** 内联 handler 里出现的「函数名(」——与 handlers.test.mjs 原实现逐字一致。 */
 export function inlineNames(src) {
