@@ -22,7 +22,7 @@ import { sharesOn, hasAnyTrade, computePosition } from "../js/domain/position.js
 import { ocrNavLines } from "../js/domain/ocr.js";
 import { BOARD_COLS, BOARD_LEAN } from "../js/domain/board.js";
 /* B9：源码门禁统一走适配层，函数搬进 js/ui 后断言读的是新家，匹配式不变。 */
-import { sourceOf, fnBody, shownSpans, uiFiles, webUiSource, exists } from "./support/web-source.mjs";
+import { sourceOf, fnBody, shownSpans, uiFiles, webUiSource, webSource, exists } from "./support/web-source.mjs";
 
 const today = fmtDate(new Date());
 const plusDays = n => fmtDate(new Date(Date.now() + n * 86400000));
@@ -923,7 +923,7 @@ test("v68 产品详情：跨几日的万收要在屏上写明，不许让人以�
   assert.ok(/const gap = lastNum\(st\.gap\)/.test(body), "卡片没取最新那一格的间隔天数");
   assert.ok(/st\.gap\[i\] > 1/.test(body), "历史净值表行里的 ·N日 标记丢了：不写就是让人猜");
   /* 口径只允许存在一处：屏上任何「万收」都不许自己再乘一次 10000 */
-  assert.ok((APP_SRC.match(/navStats\(/g) || []).length >= 2,
+  assert.ok((webSource().match(/navStats\(/g) || []).length >= 2,
     "navStats 的调用点变少了 —— 各屏自己算一遍就是回到三把尺子");
 });
 
@@ -1524,16 +1524,17 @@ test("队列1（v80 · A1）：GitHub 请求 App 内走原生桥、网页版走�
     "网页版没用内存态 token 拼 header（或又写成从存储里读）");
   /* 3) 旧壳（B1 窗口期）要有独立的一句实话，不许静默发空 token 请求 */
   assert.ok(/syncShellOld\(\)/.test(gh), "ghReq 没处理「桥在但不认识第四槽」的旧壳");
-  /* 4) 整份 app.js 里 SYNC.token 一个都不许剩：值一次都不经过页面 */
-  assert.ok(!/SYNC\.token/.test(APP_SRC), "app.js 里还残留 SYNC.token 引用");
+  /* 4) 整份闭包合并源里 SYNC.token 一个都不许剩：值一次都不经过页面
+        （B10-T4 后 ghReq 搬进模块，只扫 app.js 会漏检，改读 webSource()，匹配式不变） */
+  assert.ok(!/SYNC\.token/.test(webSource()), "app.js 里还残留 SYNC.token 引用");
   /* 5) 内存态变量在、但 saveSync 绝不写它（刷新即失 = 网页版每次填） */
-  assert.ok(/let SYNC_MEM_TOKEN = ""/.test(APP_SRC), "网页版内存态变量没了");
+  assert.ok(/let SYNC_MEM_TOKEN = ""/.test(webSource()), "网页版内存态变量没了");
   const sv = fnBody("saveSync");
   assert.ok(!/SYNC_MEM_TOKEN/.test(sv), "saveSync 把内存态 token 写进 localStorage 了");
   assert.ok(!/JSON\.stringify\(\s*SYNC\s*\)/.test(sv), "saveSync 又整份序列化 SYNC 了");
   /* 6) 布尔探针 / 降级件套齐 */
   for (const fn of ["syncCfgOk", "syncCfgHas", "syncShellOld", "syncPurgeLegacy", "syncCardText", "ghBridge", "ghAvailable"])
-    assert.ok(new RegExp("(?:async )?function " + fn + "\\(").test(APP_SRC), `缺 ${fn}()：v80 件套没落地`);
+    assert.ok(new RegExp("(?:async )?function " + fn + "\\(").test(webSource()), `缺 ${fn}()：v80 件套没落地`);
   /* 7) 卡片正面写清「App 内免输入 / 网页版每次填」这个取舍（文档 §4.5 要求） */
   const card = fnBody("syncCardText");
   assert.ok(/免输入/.test(card) && /每次/.test(card), "卡片没把 A1 的取舍写清楚");

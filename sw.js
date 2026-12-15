@@ -32,7 +32,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* B10-T2：内联 SVG 双轴折线图（月报与产品详情共用） */
   "./js/ui/svg-chart.js",
   /* B10-T3：App 更新链路（原生更新桥 + Release 检查） */
-  "./js/domain/app-update.js"];
+  "./js/domain/app-update.js",
+  /* B10-T4：GitHub 请求代理（双通道 + 布尔探针） */
+  "./js/core/gh-proxy.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：
