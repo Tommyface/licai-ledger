@@ -116,7 +116,8 @@ export async function exportFullBackup() {
   const payload = { web: bkCollectWeb(), meta: { app: APP_VER, ts: new Date().toISOString(), owner: SYNC.owner || "" } };
   const slots = await bkFetchSlots();
   if (slots) payload.slots = slots;
-  if (!slots) toast("网页端备份：不含 App 加密区密钥（PAT/模型Key/账本Cookie）", 4200);
+  /* D1：F13 模型接入 UI 已删（B7），文案不再枚举该项密钥；保留逐字断言锚点"不含 App 加密区密钥"。 */
+  if (!slots) toast("网页端备份：不含 App 加密区密钥（PAT/Cookie 等）", 4200);
   const container = await bkEncrypt(payload, p1);
   const blob = new Blob([container], { type: "application/json" });
   const a = document.createElement("a");
@@ -143,7 +144,7 @@ export async function importFullBackup() {
         if (!w.data) return toast("备份里没有账本数据，文件异常", 4200);
         const meta = payload.meta || {};
         const hasKeys = !!payload.slots;
-        if (!confirm(`备份时间：${(meta.ts || "?").slice(0, 19).replace("T", " ")}\n来源版本：${meta.app || "?"} · owner：${meta.owner || "?"}\n内容：账本 + 同步配置${hasKeys ? " + 全部密钥（PAT/模型Key/Cookie）" : "（不含密钥）"}\n\n导入将覆盖本机现有数据与配置，确定？`)) return;
+        if (!confirm(`备份时间：${(meta.ts || "?").slice(0, 19).replace("T", " ")}\n来源版本：${meta.app || "?"} · owner：${meta.owner || "?"}\n内容：账本 + 同步配置${hasKeys ? " + 全部密钥（PAT/Cookie 等）" : "（不含密钥）"}\n\n导入将覆盖本机现有数据与配置，确定？`)) return;
         /* owner：备份带的与当前不同时问一句 —— 改名/迁移场景的第一落点 */
         let owner = "";
         try { owner = (JSON.parse(w.sync || "{}").owner) || ""; } catch (e) { }
