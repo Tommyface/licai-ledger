@@ -270,3 +270,17 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
 - **W3 测试解耦**（数据源适配、匹配式/文案不变）：`web-source.mjs` 登记 `disc-config` 归属 + 12 函数 FN_OWNER；`app_core.test.mjs`（previewLink/saveFromLink 切片改 `fnBody`）、`disc.test.mjs`（状态文案/接线/缺项提示断言改读 disc-config.js，disc.js import 正则路径 `./js/core`→`../core`）、`bocmob_v135.test.mjs`（findDupProduct 查重 + bocPid 落库）、`webank.test.mjs`（粘贴预览接线）数据源切换。
 - **终验矩阵**：web `npm run check` 544/544 + tsc(5.6.3 语义) 0 error + version/syntax/imports/calendar 全绿；import 闭包 38 模块（+disc-config）全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v157；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（注入槽生效、DATA live binding、discStatusText 口径、findDupProduct 查重、parseProductLines 批内去重）全过。
 - **本地提交，未推送**。P1 剩余候选：GitHub 同步（Token/桥敏感）、监控（729 行最大块）。三刀累计 app.js 从 4081 降至约 3670 行。
+
+### 8.6 第四刀：GitHub 同步（v158，本地提交）
+
+- **改动**：新增 `js/domain/gh-sync.js`，把 app.js「GitHub 同步（Token 直连私有仓库）」整块（约 158 行）迁出，共 11 个函数（`openSync`/`saveSyncCfg`/`b64ToUtf8`/`utf8ToB64`/`syncCfgHas`/`syncCfgOk`/`syncShellOld`/`syncPurgeLegacy`/`syncCardText`/`ghSet`/`fetchRulesFeed`）+ `GH` 常量。app.js import 回来，调用点零改动，app.js 净减约 145 行（3681→3536）。这是四刀里最敏感的一块（Token 内存态 + 桥锚点 + 顶层副作用）。
+- **依赖处理**：
+  - gh-proxy/native-shell/app-update/util/sheet 的函数（ghAvailable/ghReq/_ghDone/nativeFetchAvailable/nativeUpdateAvailable/renderUpdBox/esc/toast/openSheet）新模块直接 import。
+  - `DATA`/`SYNC` 从 store import live binding；**`SYNC_MEM_TOKEN` 按用户决策收口到 store.js**（新增 live binding + `setSYNC_MEM_TOKEN`），app.js 原 `let SYNC_MEM_TOKEN=""` 删除，写入点（saveSyncCfg）改 setter，读取点（setGhDeps.getToken/syncCfgOk）读 live binding。gh-proxy.js 内同名局部变量是 `getToken()` 返回值，与 store 无关。
+  - app.js 私有的 `saveSync`/`renderSet`/`renderHome`/`testConn`/`manStatusHtml`/`ensureManualPolling`/`LS_SYNC` 共 7 项，用 `setGhSyncDeps({...})` 反向注入。注入槽默认值取真实值（`"licai_ledger_sync_v1"`），保证 `syncPurgeLegacy()` 顶层调用早于 init 注入时也正确。
+  - **刻意留在 app.js 的两处锚点**：`window.__ghDone = ghDoneHandler`（Java 回话物理挂载，G2 扫闭包仍见）与 `syncPurgeLegacy()` 顶层调用（启动即清理老版本明文 token 键）。app.js import 新模块的 `syncPurgeLegacy` 完成调用。
+  - 逐字等价：脚本从 app.js 原文按内容锚点提取整块、只做机械符号替换（7 类依赖适配 + `SYNC_MEM_TOKEN = v`→setter），逐函数比对 11 函数 + GH 常量全部等价（0 差异）。
+  - TS 适配：新模块本地重声明 `$` 为返回 `any`（过 tsc）；`fetchRulesFeed` 的 `export async function` 顺序修正。
+- **W3 测试解耦**（数据源适配、匹配式/文案不变）：`web-source.mjs` 登记 `gh-sync` 归属 + 11 函数 FN_OWNER（`fnBody("syncCardText")` 自动切到新模块）；`disc.test.mjs` 的 `fetchRulesFeed` 定义计数/路径参数/`contents/${path}` 断言数据源改读 gh-sync.js（调用点顺序、路径常量、import 断言仍读 app.js）。
+- **终验矩阵**：web `npm run check` 544/544 + tsc 0 error + version/syntax/imports/calendar 全绿；import 闭包 39 模块（+gh-sync）全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v158、G2 桥锚点通过；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（注入槽生效、SYNC_MEM_TOKEN live binding 双向、syncCardText 口径、b64 往返、fetchRulesFeed async 出口）全过。
+- **本地提交，未推送**。P1 剩余候选：监控（v128 匿名货架 + 我的产品池，729 行最大块，含大量原生桥 mode 编排）。四刀累计 app.js 从 4335 降至约 3536 行。v155–v158 四个本地提交均待推送决策。

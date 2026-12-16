@@ -694,11 +694,14 @@ test("Q5 接线：两份 feed 各读各的路径、只有一个取数出口、�
     "主源路径常量还在");
   assert.ok(app.includes('const OFFICIAL_FEED_PATH = "official-rules.json"'),
     "第二源路径常量必须与云端写盘那份同名（private/.github/workflows/update_nav.yml 里 --out \"$OFFICIAL_FILE\"）");
-  const defs = app.match(/async function fetchRulesFeed\(/g) || [];
+  /* P1-W1 第四刀：fetchRulesFeed 定义整块迁到 gh-sync.js，数据源随之切换，
+     匹配式与断言语义逐字不变。调用点顺序 / 路径常量 / import 断言仍读 app.js。 */
+  const syncSrc = read("js/domain/gh-sync.js");
+  const defs = syncSrc.match(/async function fetchRulesFeed\(/g) || [];
   assert.equal(defs.length, 1, "取 feed 的出口只能有一个：路径当参数，别复制第二份鉴权与降级");
-  assert.ok(/async function fetchRulesFeed\(path\)/.test(app),
+  assert.ok(/async function fetchRulesFeed\(path\)/.test(syncSrc),
     "fetchRulesFeed 要收路径参数，函数体内不许再点具体的文件名");
-  assert.ok(app.includes("contents/${path}"), "请求 URL 用参数拼，两份共用同一条降级路");
+  assert.ok(syncSrc.includes("contents/${path}"), "请求 URL 用参数拼，两份共用同一条降级路");
   const iPrimary = app.indexOf("fetchRulesFeed(RULES_FEED_PATH)");
   const iSecond = app.indexOf("fetchRulesFeed(OFFICIAL_FEED_PATH)");
   assert.ok(iPrimary > 0 && iSecond > iPrimary,

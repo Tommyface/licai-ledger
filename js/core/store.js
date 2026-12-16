@@ -46,3 +46,13 @@ export function setMANUAL(v) { MANUAL = v; }
    app.js 写走 bumpPosVer()，各读点 import 这个 live binding，语义逐字不变。 */
 export let POS_VER = 0;
 export function bumpPosVer() { POS_VER++; }
+
+/* P1-W1 第四刀：网页版内存态 token。App 内 token 走本机加密区（第四槽），
+   网页版没有原生侧，只能在内存里存这一份，刷新即失、绝不落盘不回显。
+   原先是 app.js 私有 let SYNC_MEM_TOKEN（saveSyncCfg 写 / setGhDeps.getToken 读 /
+   syncCfgOk 读）；GitHub 同步块拆到 gh-sync.js 后成为跨模块共享状态，按 W2 模式
+   收口到这里：各读写点 import 这个 live binding，写统一走 setSYNC_MEM_TOKEN，
+   语义逐字不变。注意：gh-proxy.js 的 ghReq 内那份同名局部变量是 getToken() 的
+   返回值，与这里无关（字面量断言扫的是 ghReq 函数体）。 */
+export let SYNC_MEM_TOKEN = "";
+export function setSYNC_MEM_TOKEN(v) { SYNC_MEM_TOKEN = v; }

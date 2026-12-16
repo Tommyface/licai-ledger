@@ -91,7 +91,8 @@ import { nativeFetchAll, autoFillRules, autoFillRegCode, rulesOrgOk, renderNavSh
   setFetchDeps } from "./js/core/native-fetch.js";
 /* B10-EXT-W2：跨模块可变状态的单一真源。app.js 与 domain/core 模块都读同一份
    live binding；状态重新赋值统一走 setXxx（见下方各赋值点）。 */
-import { DATA, SYNC, SYNC_ST, MANUAL, POS_VER, setData, setSync, setSyncSt, setMANUAL, bumpPosVer }
+import { DATA, SYNC, SYNC_ST, MANUAL, POS_VER, SYNC_MEM_TOKEN,
+  setData, setSync, setSyncSt, setMANUAL, bumpPosVer, setSYNC_MEM_TOKEN }
   from "./js/core/store.js";
 /* P1-W1：收益计算核心整块迁到 portfolio-core.js（T+1 份额/持仓/区间收益）。
    薄壳吃 store 的 DATA/POS_VER live binding；函数名与全部调用点零改动。 */
@@ -106,6 +107,9 @@ import { tombstones, tombAdd, tombPurge, applyTombs, navCount, hasTrade, mergeRa
 /* P1-W1 第三刀：底层配置与申赎规则（T1）整块迁到 disc-config.js。
    saveLocal / 各 render 函数 / autoPush / webankHintHtml / UI / RULES_QUOTES 是 app 私有，
    走 setDiscConfigDeps 反向注入；disc/paste/orgs/webank/native 依赖新模块自己 import。 */
+import { GH, openSync, saveSyncCfg, b64ToUtf8, utf8ToB64, syncCfgHas, syncCfgOk,
+  syncShellOld, syncPurgeLegacy, syncCardText, ghSet, fetchRulesFeed, setGhSyncDeps }
+  from "./js/domain/gh-sync.js";
 import { DISC_STATUS_TEXT, discStatusText, holdingsCard, discCard, openDisc, saveDisc,
   prodLabel, findDupProduct, openLinkAdd, parseProductLines, setLinkSave, previewLink,
   saveFromLink, setDiscConfigDeps }
@@ -125,7 +129,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v157";
+const APP_VER = "v158";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -195,8 +199,8 @@ function navSrcText(info) {
    老用户磁盘上那份明文键由 syncPurgeLegacy() 装载即删（只删不读、不拿去试请求）。
    B1 窗口期：v80 页面先上线、新 APK 还没出时，v79 壳有 NativeNav 但不认识第四槽 ——
    syncShellOld() 认出来给一句实话，绝不静默发一发空 token 请求。 */
-/* SYNC 状态本体在 store.js（live binding），重新赋值走 setSync()。 */
-let SYNC_MEM_TOKEN = "";   /* 网页版专用：只在内存里，绝不进 localStorage / DOM */
+/* SYNC / SYNC_MEM_TOKEN 状态本体都在 store.js（live binding），重新赋值分别走
+   setSync() / setSYNC_MEM_TOKEN()。SYNC_MEM_TOKEN 网页版专用：只在内存里，绝不落盘。 */
 /* v81 第 4 步：云端规则 feed 的路径，与「披露原文摘录」的内存态。
    product-rules.json 是私有仓里 Update NAV 每天写的独立产物（第 1~3 步落地），
    页面只读不写。摘录只留内存、绝不进 DATA —— 进账本就会随整文件同步来回搬
@@ -2337,162 +2341,12 @@ function refreshNav() {
 /* ============================================================
    GitHub 同步（1a：Token 直连私有仓库）
    ============================================================ */
-const GH = "https://api.github.com";
-function openSync() {
-  /* Token 需要的权限按运行环境分两种说法：App 里「立即抓取」是本机 CPython 直接跑
-     （见 triggerFetch 开头的 nativeFetchAvailable 分支），根本不派发 Actions，
-     再让用户去勾 Actions:write 就是白要权限；网页端才需要它触发 update_nav.yml。 */
-  const inApp = nativeFetchAvailable();
-  const scope = inApp
-    ? `本机只需一项：<code>Contents: Read and write</code>。净值在手机上本地抓，不派发云端任务，<b>不用给 Actions 权限</b>。`
-    : `需要两项：<code>Contents: Read and write</code>（读写数据）+ <code>Actions: Read and write</code>（用「⚡ 立即抓取」触发云端任务；只给 Contents 会 403）。`;
-  /* 预填值没被改过就别展开高级，首次配置只剩 Token 一格 */
-  const advOpen = (SYNC.owner !== "Tommyface" || SYNC.repo !== "licai-data" || SYNC.path !== "licai-data.json");
-  /* 「App 更新」只在有本机更新桥的壳里出现：判的是 nativeUpdateAvailable() 而不是
-     inApp —— 线上优先之后跑的是页面上的代码、装的是本机那个壳，两者版本可以错开
-     （Java 只挡住「比本壳更老的代码」，新代码允许跑在旧壳上）。所以桥的存在与否
-     只能运行时探测，探不到就别留一个点了没反应的按钮。 */
-  const canUpd = nativeUpdateAvailable();
-  openSheet(`<div class="sheet-t"><h3>数据同步设置</h3><button class="x" onclick="closeSheet()">✕</button></div>
-    <div class="note b" style="margin-bottom:12px">
-      数据存到你<b>自己的 GitHub 私有仓库</b>的一个 JSON 文件里，多设备打开即共享。
-      请用<b>细粒度 Token</b>（Fine-grained PAT），<b>只授权那一个仓库</b>，权限：${scope}
-    </div>
-    <div class="field"><label>细粒度 Token${ghAvailable() ? "（本机加密区）" : ""}</label><input id="sToken" type="password" value="" placeholder="${ghAvailable() ? "已存过就留空；要换一个再粘" : "github_pat_..."}"></div>
-    <div class="note">${esc(syncCardText())}${syncShellOld() ? "<br><b>这台机器的 App 还是旧壳：先更新 App 再用同步。</b>" : ""}</div>
-    <details class="adv"${advOpen ? " open" : ""}><summary>高级：仓库 / 数据文件路径</summary>
-      <div class="field"><label>GitHub 用户名</label><input id="sOwner" value="${esc(SYNC.owner)}" placeholder="如 zhangsan"></div>
-      <div class="field"><label>仓库名</label><input id="sRepo" value="${esc(SYNC.repo)}" placeholder="如 licai-data"></div>
-      <div class="field"><label>数据文件路径</label><input id="sPath" value="${esc(SYNC.path)}" placeholder="licai-data.json"></div>
-    </details>
-    <div class="note">Token 不落本页面：App 内进本机加密区，网页版只在内存里；若泄露可随时在 GitHub 上吊销。<br>
-      改动会在一笔编辑后 1.5 秒自动推上去，顶栏那个胶囊说的就是「推上去没有」。</div>
-    <div class="row-btn" style="margin-top:14px">
-      <button class="btn gh" style="flex:1" onclick="saveSyncCfg()">保存配置</button>
-      <button class="btn pri" style="flex:1" onclick="saveSyncCfg(true)">保存并测试</button>
-    </div>
-    <div class="row-btn" style="margin-top:9px">
-      <button class="btn gh" style="flex:1" onclick="syncPull(true)">↓ 拉取云端数据</button>
-      <button class="btn pri" style="flex:1" onclick="syncPush(true)">↑ 推送本地数据</button>
-    </div>
-    ${inApp ? "" : `<div class="row-btn" style="margin-top:9px">
-      <button id="btnFetchNow" class="btn" style="flex:1" onclick="triggerFetch()">⚡ 立即抓取最新净值</button>
-    </div>
-    <div class="field" style="margin-top:10px"><label>手动抓取结果</label>
-      <div id="manFetchBox">${manStatusHtml()}</div>
-    </div>`}
-    ${canUpd ? `<div class="field" style="margin-top:12px"><label>App 更新（本机壳 + 线上页面）</label>
-      <div id="updBox"></div></div>` : ""}
-    <div id="syncMsg" style="margin-top:10px"></div>`);
-  if (!inApp) ensureManualPolling();
-  if (canUpd) renderUpdBox();
-}
-function saveSyncCfg(test) {
-  SYNC.owner = ($("sOwner").value || "").trim();
-  SYNC.repo = ($("sRepo").value || "").trim();
-  SYNC.path = ($("sPath").value || "licai-data.json").trim();
-  const el = $("sToken");
-  const v = el ? (el.value || "").trim() : "";
-  if (ghAvailable()) {
-    /* App 内：粘进来的这一回由页面直接交给原生侧先验后存（落第四槽），随后立刻清空输入框，
-       页面手里一份都不留。留空 = 沿用加密区里已存的那份，不覆盖、不清除。 */
-    if (v) ghSet(v);
-    if (el) el.value = "";
-  } else {
-    /* 网页版没有原生侧：只进内存态，刷新即失 —— 下一次打开还得重填（卡片上写清楚了）。 */
-    SYNC_MEM_TOKEN = v;
-  }
-  saveSync(); renderSet(); renderHome();
-  if (test) testConn();
-}
-/* base64 ⇄ UTF-8（escape/unescape 已废弃，2026-09-15 审查替换） */
-function b64ToUtf8(b64) {
-  const bin = atob(String(b64).replace(/\n/g, ""));
-  return new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0)));
-}
-function utf8ToB64(s) {
-  const arr = new TextEncoder().encode(s);
-  let bin = "";
-  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
-  return btoa(bin);
-}
-/* B10-T4：Java 回调适配层留 app.js —— handler 本体在 gh-proxy.js，
-   私有仓 G2 按 window.__xxx = 在这里扫到（T0 迁移后的物理锚点）。 */
+/* P1-W1 第四刀：GitHub 同步（Token 直连私有仓库）整块迁到 gh-sync.js。
+   DATA/SYNC/SYNC_MEM_TOKEN 走 store live binding；app 私有依赖走 setGhSyncDeps 注入。
+   下面两行是刻意留在 app.js 的物理锚点：window.__ghDone 给 Java 回话挂载（G2 扫闭包仍见），
+   syncPurgeLegacy() 启动即清理老版本磁盘上的明文 token 键（只删不读）。 */
 window.__ghDone = ghDoneHandler;
-function syncCfgHas() {
-  /* 布尔探针：加密区第四槽里有没有值。页面永远拿不到值本身。 */
-  try {
-    const n = window.NativeNav;
-    if (!n || typeof n.ghHas !== "function") return false;
-    return !!n.ghHas();
-  } catch (e) { return false; }
-}
-function syncCfgOk() {
-  /* 判「这一刻能不能发 GitHub 请求」：仓库两项是公共前提，值按环境分开问。
-     网页版没有原生侧，就看内存态这一份；App 内只问布尔探针。 */
-  if (!SYNC.owner || !SYNC.repo) return false;
-  return ghAvailable() ? syncCfgHas() : !!SYNC_MEM_TOKEN;
-}
-function syncShellOld() {
-  /* 桥在、但不认识第四槽 = v79 及以前的壳（B1 窗口期）。照实说，别画成「再填一遍就好」 */
-  try { return nativeFetchAvailable() && !ghAvailable(); }
-  catch (e) { return false; }
-}
-function syncPurgeLegacy() {
-  /* 老键 licai_ledger_sync_v1 的 JSON 值里夹着明文 token：见到就删，不读不传不试请求。
-     只摘那一个键、其余配置照留；解析不了就整键删掉 —— 那份值反正不能留。 */
-  try {
-    const s = localStorage.getItem(LS_SYNC);
-    if (!s) return;
-    const o = JSON.parse(s);
-    if (o && typeof o === "object" && "token" in o) {
-      delete o.token;
-      localStorage.setItem(LS_SYNC, JSON.stringify(o));
-    }
-  } catch (e) {
-    try { localStorage.removeItem(LS_SYNC); } catch (_) { }
-  }
-}
 syncPurgeLegacy();
-function syncCardText() {
-  /* 卡片正面把 A1 的取舍一次说清：App 内免输入，网页版每次填，两边都不落盘、不回显。 */
-  return "App 内免输入：Token 存在本机加密区，重开也不用再填，页面一次都不碰值。"
-    + "网页版没有本机加密区，只能每次打开重填（只在内存里，刷新即失）；两边都不落盘、不回显。";
-}
-function ghSet(token) {
-  /* 粘贴那一回的唯一出口：交给原生侧先验后存。回话里只有 ok / message，绝不带 token；
-     存好就重画卡片，值在不在由 ghHas() 说实话。 */
-  if (!ghAvailable()) return;
-  const id = "gs" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const timer = setTimeout(() => { delete _ghDone[id]; }, 30000);
-  _ghDone[id] = r => {
-    clearTimeout(timer);
-    if (r && r.ok) { renderSet(); toast("Token 已存进本机加密区，以后不用再填", 3600); }
-    else toast("Token 没存上：" + String((r && r.message) || "本机校验没过"), 5200);
-  };
-  try { window.NativeNav.ghSet(id, token); }
-  catch (e) { clearTimeout(timer); delete _ghDone[id]; toast("存 Token 失败：" + String(e), 4200); }
-}
-/* v81 第 4 步：读私有仓里那份独立规则 feed。
-   这是「附带信息」，不是账本本体：404（云端还没写过）、JSON 坏、网络失败、
-   旧壳、没配 token —— 一律静默降级成 null，绝不把一次规则文件读取失败
-   变成「拉取失败」。ghReq 是唯一出口，App 内走桥、网页版走 fetch，两条通道
-   共用一份，不在页面里另写一套鉴权。
-   v83 队列 Q5：路径改成参数，主源与第二源共用这一个出口 —— 复制第二份
-   取数代码就等于第二处鉴权与降级口径，两边一定会分叉（本项目反复犯过的错）。 */
-async function fetchRulesFeed(path) {
-  try {
-    const info = await ghReq("GET", `${GH}/repos/${SYNC.owner}/${SYNC.repo}/contents/${path}`);
-    if (!info || typeof info.content !== "string") return null;
-    const feed = JSON.parse(b64ToUtf8(info.content));
-    if (!feed || typeof feed !== "object" || !feed.products
-      || typeof feed.products !== "object" || Array.isArray(feed.products)) return null;
-    return feed;
-  } catch (e) {
-    console.warn(`规则 feed ${path} 读取失败（不影响账本同步）：`, String(e).slice(0, 120));
-    return null;
-  }
-}
 /* ============================================================
    v128 正式监控 · 微众匿名货架 + 我的产品池（本轮重构）
    ------------------------------------------------------------
@@ -3546,6 +3400,13 @@ Object.assign(window, {
     syncCfgOk: () => syncCfgOk(),
     syncCfgHas: () => syncCfgHas(),
     syncShellOld: () => syncShellOld(),
+  });
+  /* P1-W1 第四刀：GitHub 同步块反向注入。syncPurgeLegacy() 顶层调用早于本注入，
+     其 _LS_SYNC 依赖已在 gh-sync.js 设真实默认值，注入前也正确。 */
+  setGhSyncDeps({
+    saveSync: () => saveSync(), renderSet: () => renderSet(), renderHome: () => renderHome(),
+    testConn: (...a) => testConn(...a), manStatusHtml: () => manStatusHtml(),
+    ensureManualPolling: () => ensureManualPolling(), LS_SYNC,
   });
   /* B10-EXT-W2：备份流程反向注入。状态读写已改由 backup-flow.js 直接 import store.js
      （DATA/SYNC/SYNC_ST 单一真源），这里只注入 app 层的函数与常量。 */

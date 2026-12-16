@@ -41,6 +41,8 @@ const FILES = {
   "migrate-core": "js/domain/migrate-core.js",
   /* P1-W1 第三刀：底层配置与申赎规则（T1） */
   "disc-config": "js/domain/disc-config.js",
+  /* P1-W1 第四刀：GitHub 同步（Token 直连私有仓库） */
+  "gh-sync": "js/domain/gh-sync.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -113,6 +115,11 @@ const FN_OWNER = {
   openDisc: "disc-config", saveDisc: "disc-config", prodLabel: "disc-config",
   findDupProduct: "disc-config", openLinkAdd: "disc-config", parseProductLines: "disc-config",
   setLinkSave: "disc-config", previewLink: "disc-config", saveFromLink: "disc-config",
+  /* P1-W1 第四刀：GitHub 同步整块迁出；fnBody("syncCardText") 等断言匹配式不变，
+     函数体改从 gh-sync.js 切。window.__ghDone 挂载与 syncPurgeLegacy() 顶层调用仍留 app.js。 */
+  openSync: "gh-sync", saveSyncCfg: "gh-sync", b64ToUtf8: "gh-sync", utf8ToB64: "gh-sync",
+  syncCfgHas: "gh-sync", syncCfgOk: "gh-sync", syncShellOld: "gh-sync", syncPurgeLegacy: "gh-sync",
+  syncCardText: "gh-sync", ghSet: "gh-sync", fetchRulesFeed: "gh-sync",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));
