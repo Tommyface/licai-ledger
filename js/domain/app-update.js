@@ -103,7 +103,10 @@ export async function checkApkUpdate(manual) {
   let info, verdict;
   try {
     info = await latestRelease(SYNC.owner, SYNC.repo);
-    verdict = updateVerdict(localApkVersion(), info);
+    /* TS5.6.3（CI 同款）：latestRelease 的 catch 分支返回精简错误对象，此处 info 为
+       ReleaseInfo|{ok:false,error} 联合，运行时 updateVerdict 内部已判 info.ok，安全。
+       与下方 catch 分支同样加 any 断言，保持两处口径一致；不改运行时行为。 */
+    verdict = updateVerdict(localApkVersion(), /** @type {any} */ (info));
   } catch (e) {
     info = { ok: false };
     verdict = updateVerdict(localApkVersion(), /** @type {any} */ ({ ok: false, error: String(e && e.message || e).slice(0, 120) }));
