@@ -80,7 +80,7 @@ const FN_OWNER = {
   ledgermeLoginFlow: "native-auth", renderLedgerme: "native-auth", aixDoneHandler: "native-auth",
   aixhubPurgeLegacy: "native-auth", ledgermePurgeLegacy: "native-auth",
   nativeFetchAll: "native-fetch", autoFillRules: "native-fetch", autoFillRegCode: "native-fetch",
-  rulesOrgOk: "native-fetch", renderNavSheetRegHints: "native-fetch", nativeAutoFetchHandler: "native-fetch",
+  rulesOrgOk: "native-fetch", renderNavSheetRegHints: "native-fetch",
   aixhubShellOld: "native-auth", ledgermeShellOld: "native-auth", aixhubBridge: "native-auth",
   ledgermeLoggedIn: "native-auth", ledgermeLogout: "native-auth", aixhubLogout: "native-auth",
   ledgermeClearNative: "native-auth", aixhubCheckNow: "native-auth", ledgermeCheckNow: "native-auth",

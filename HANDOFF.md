@@ -1,4 +1,6 @@
-# 接手说明（licai-ledger v152 + licai-data，2026-12-16 核查）
+# 接手说明（licai-ledger v153 + licai-data，2026-12-16 核查）
+
+> **版本提示**：v152 是 B10 阶段二（§6）的基线；B10-EXT（W1–W5）已把版本 bump 到 **v153**（见 §7），四个仓库均为本地提交、尚未推送。下面 §1–§5 是 v142/v152 时代的历史记录，改动前先读 §6 与 §7。
 
 > 接手时的第一手现状记录：仓库在哪、怎么跑、哪些地方有问题、下一步做什么。
 > 不重复代码里的注释——app.js / navsources 的注释写得非常细，以它们为准。
@@ -8,7 +10,7 @@
 | 仓库 | 可见性 | 作用 | 状态 |
 |---|---|---|---|
 | [Tommyface/licai-data](https://github.com/Tommyface/licai-data) | **私有** | 数据 + 云端抓取 + APK：`licai-data.json`（台账）、`market.json` / `product-rules.json` / `official-rules.json` / `news.json` / `navseen.json`、`navsources/`（Python 抓取器）、`android/`（WebView 壳 + 内置 CPython）、`schema/`、`tests/`（46 个 py 测试）、GitHub Actions | ✅ 已克隆到 `/workspace/licai-data`（默认分支 main，最新提交 `c4f9d7a` 2026-12-15） |
-| [Tommyface/licai-ledger](https://github.com/Tommyface/licai-ledger) | 公开 | 前端 PWA：纯静态、无构建、无依赖，`index.html + app.js + js/ + sw.js`；GitHub Pages 部署（`pages-deploy.yml` 仅手动触发） | ✅ `/workspace/licai-ledger`（v152，见下） |
+| [Tommyface/licai-ledger](https://github.com/Tommyface/licai-ledger) | 公开 | 前端 PWA：纯静态、无构建、无依赖，`index.html + app.js + js/ + sw.js`；GitHub Pages 部署（`pages-deploy.yml` 仅手动触发） | ✅ `/workspace/licai-ledger`（v153，见 §7） |
 
 分工：`licai-ledger` 是「壳」与「算钱的地方」；`licai-data` 是「数据与抓取」。两边通过 GitHub contents API 读私有仓文件；网页端没有 token 时这些通道不可用（设计如此）。
 
@@ -53,7 +55,7 @@ docs/                 upstream-sources.csv（30 家上游实测清单）、env-p
 ## 2. licai-ledger 结构
 
 ```
-app.js            5,541 行 —— UI 渲染、弹层、同步调度 + 三行原生回调适配层（按分区注释组织）
+app.js            4,335 行 —— UI 渲染、弹层、同步调度（v152 的 5,541 行经 B10-EXT 搬出三簇后降至此；回调适配行见 §7）
 index.html        1,099 行 —— 页面壳 + 内联样式
 sw.js                94 行 —— Service Worker，预缓存 SHELL 33 项（其中 28 个 .js）
 js/core/          util / orgs / paste / disc / quota / webank(+shelf) / websearch / navstats
@@ -141,3 +143,76 @@ python3 -m unittest discover -s tests -v      # 沙箱里会卡在 test_commit_d
 - **类型适配**：js/ 模块进 tsc、app.js 不进，故补 `js/b10-bridge-globals.d.ts`（window 桥属性）+ 少量 JSDoc 断言；纯类型，不改行为。svg-chart 的占位箭头函数补一个未使用参数以满足签名推断。
 
 终验（v152）：web 仓 check-version / check-syntax / check-calendar / tsc / npm test（544/544）/ shelf-health 全绿；私有仓 verify-web（28 个 JS 文件、G2 扫到三条 `window.__` 适配行）与 check_bridge_guard 全绿——证明 T0 迁移后拆走的 NativeNav / window.__ 契约仍被扫到。私有仓零源码改动；跑门禁一律带 `PYTHONDONTWRITEBYTECODE=1`。
+
+---
+
+## 7. B10-EXT：三簇搬迁（v153，只本地提交未推送）
+
+> 本节是 v153 现状。交接报告 §5.1 点名的 B10-EXT W1–W5 已全部落地：把 M5（LLM 整簇）、M6+M7（秒讯桩 + 本机抓取）、M9（备份流程）连同登录态键常量从 app.js 拆成 6 个 ES module。app.js **5,541 → 4,335 行**。版本一次性 v152→v153（`APP_VER` 与 `sw.js` `CACHE` 同步），W2–W5 沿用不 bump。
+> 原"W1–W5 详细方案 / 三大障碍化解方案"原文未随交接包交付（§5.1 说"见对话记录与 HANDOFF.md"，但两处均无），故本次以当前源码为唯一事实来源重新设计并实施，`B10-EXT搬代码设计方案.md` 是正式方案，`B10-EXT-W1-W5执行清单.md` 是可勾选版。
+
+### 7.1 六个新模块表
+
+| 任务 | 提交 | 模块 | 主要 export | 反向注入 / 依赖 |
+|---|---|---|---|---|
+| W1 | `685f749` | `js/domain/llm-ui.js` | `LLM`、`llmBridge`、`llmCancel`、`llmReadCfg`、`llmSaveCfg`、`llmResultHtml`、`llmRoute`、`llmRepaint` | 静态 import util / llm.js / websearch.js；三个 `window.__llm*` 回调**随模块顶层挂载**（原样 `window.__llmXxx = function`） |
+| W3 | `489761d` | `js/core/auth-keys.js` | `AIX_LS`、`AIX_LEGACY_TOKEN`、`LGM_LS`、`LGM_LEGACY_COOKIE` | 无（纯常量单一真源，app.js 与 W2/W4 模块统一 import） |
+| W2 | `f129311` | `js/domain/backup-flow.js` | `bkCollectWeb`、`exportFullBackup`、`importFullBackup` | `setBackupDeps()` 注入 `DATA/SYNC/SYNC_ST` 的 setter、toast/today/esc、各 render、LS_* 常量；`window.__bkDone=__bkLlmDone` 随 `bkCall` 进模块 |
+| W4 | `615aec4` | `js/core/native-shell.js` | `nativeFetchAvailable`、`inShellHost`、`nativeNavFetch`、`nativeRulesFetch`、`nativeIdentifyFetch`、`navDoneHandler`、`bridgeMissingMsg`、`syncAppOnly`、`setShellDeps` | `setShellDeps()` 注入共享回话表 `_navDone`（**传对象引用**）、`stampOf`、`renderSet`；`window.__navDone = navDoneHandler` 在模块顶层 |
+| W4 | `615aec4` | `js/core/native-auth.js` | `aixhubCheck(Now)`、`aixhubLoginFlow`、`aixhubLogout`、`renderAixhub`、`ledgermeCheck(Now)`、`ledgermeLoginFlow`、`ledgermeLogout`、`renderLedgerme`、`aixDoneHandler`、`setAuthDeps` | `setAuthDeps()` 注入 `stampOf` + **`triggerFetchExtra: (force) => nativeFetchAll(force)`**（断环关键）；静态 import auth-keys / native-shell；两条 PurgeLegacy 顶层行首调用 |
+| W4 | `615aec4` | `js/core/native-fetch.js` | `nativeFetchAll`、`autoFillRules`、`autoFillRegCode`、`rulesOrgOk`、`renderNavSheetRegHints`、`setFetchDeps` | `setFetchDeps()` 注入 `DATA/MANUAL` 的 getter/setter（会被重新赋值，不能持旧引用）+ 各 apply/render/fetch 工具；静态 import native-shell / auth-keys；**不 import native-auth**；`window.__nativeAutoFetch = function` 在模块顶层 |
+| W5 | 本文件 | — | — | 全量门禁终验 + 本说明 + 修复一处悬空 import |
+
+**W4 采用原子提交**：`native-shell` / `native-auth` / `native-fetch` 三者耦合紧密（auth 的登录成功回调要触发 fetch、shell 的 `_navDone` 回话表被 fetch 复用），拆成 W4a/b/c 三个中间提交会产生红灯中间态，故合并为一个原子提交 `615aec4`，与执行清单的 W4a/b/c 三子提交计划不同——这是执行中的唯一偏离，已在此说明。
+
+### 7.2 回调挂载方式（与 v152 §6 约定的差异，务必注意）
+
+v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固定留 app.js（verify-web G2 找物理锚点）。**本次 6 个回调采取了另一种等价形态**：`__llmChunk`/`__llmDone`/`__llmCfg`/`__aixDone`/`__navDone`/`__nativeAutoFetch` 的 `window.__xxx = ...` 赋值行**随模块顶层原样挂载**，没有在 app.js 留适配行。之所以仍全绿，是因为 D0 已把 verify-web 第 3 项与 bridge guard 迁到 **import 闭包合并源**——回调出现在任一闭包模块里都能被扫到（实测 gate B rc=0）。两条路都成立，但别把 v152 的"适配行固定留 app.js"套路套到这 6 个回调上：
+
+- 这 6 个回调的 `window.__xxx =` 在 `js/domain/llm-ui.js`、`js/core/native-{shell,auth,fetch}.js` 里，app.js 无对应适配行。
+- 三行 v152 适配行（`__ghDone`/`__updDone`/`__updProg`）**仍在 app.js 原位**，一字未动。
+
+### 7.3 三大障碍化解确认
+
+> 交接报告 §5.1 说的"三大障碍化解方案"原文在交付材料中不存在（找遍 docs / HANDOFF / git 全历史 / stash / reflog / 本机会话 / 知识库均未找到）。以下按本次实施中实际遇到并化解的三类结构性障碍记录，供后续交接参考。
+
+1. **障碍一：回调 handler 化 vs 门禁物理锚点**。`verify-web.sh` 第 3 项按 `window.$fn =` 找锚点、bridge guard 按 `^aixhubPurgeLegacy\(\);`（`re.M`）找装载调用——若把回调改成 handler + app.js 适配行，或把 PurgeLegacy 调用缩进，都会踩空。**化解**：回调在模块顶层保持原样 `window.__xxx = function`（D0 闭包源扫得到），PurgeLegacy 两条调用保持模块顶层行首不缩进；负向测试已验证"改坏必红"（见 7.4）。`verify-web.sh` / `check_bridge_guard.py` 断言本体一字未改。
+
+2. **障碍二：本机抓取的循环依赖**。原结构是 app.js ↔ native-fetch（app.js 调 `nativeFetchAll`，fetch 又依赖 app.js 的 `DATA`/`renderManBox` 等）+ native-auth 登录成功后要触发 fetch。**化解**：三模块各用 `setXxxDeps()` 反向注入 app.js 能力（仿 B10 的 `setGhDeps`），auth→fetch 不在模块间静态 import，而由 app.js 在 `setAuthDeps({ triggerFetchExtra: (f) => nativeFetchAll(f) })` 里编排；`DATA`/`MANUAL` 因会被重新赋值，模块内用 getter/setter 而非持有旧引用。零静态 import 环（已全仓扫描确认，见 7.5）。
+
+3. **障碍三：状态分散与测试切片失效**。搬迁后大量测试按"app.js 源码字符串切片"定位函数，模块搬走即切不到；`DATA`/`MANUAL`/`SYNC` 被重新赋值不能简单持有；`AIX_LS`/`LGM_LS` 被三簇共用，各留一份会破坏"明文键只删不读"。**化解**：`tests/support/web-source.mjs` 的 `FN_OWNER` 逐函数登记新归属、`fnBody()` 自动读新文件、新增 `w4Source()` 拼接三模块源；各测试数据源改读合并源、断言语义不变；登录态键提成 `auth-keys.js` 单一真源；状态用 getter/setter 同步。
+
+### 7.4 负向测试汇总（真源码绿 / 改坏红）
+
+| 步骤 | 负向动作 | 守卫 | 结果 |
+|---|---|---|---|
+| D0 基线 | 11 项迁移负向测试（anchor 重复计数 / 分落两文件 / anchor 集合 / cfgOut 切节等） | `test_verify_web_migration.py` | 11 passed，改坏必红 |
+| W1 | 把 `cfgOut.search` 改名 | verify-web 2g 切节 | 真源码绿 / 改坏红 ✅（已实测，fixture 已更新到闭包新布局） |
+| W2 | 改 `bkCollectWeb` 的 `upd` 键 | `backup.test.mjs` 收集/写回断言 | 真源码绿 / 改坏红 ✅ |
+| W3 | 明文键删除路径改读而非只删 | bridge guard 合并源扫描 | 真源码绿 / 改坏红 ✅ |
+| W4a | `aixhubPurgeLegacy();` 加缩进 | bridge guard `re.M` 顶格锚点（脚本 843/968 行） | 真源码绿 / 改坏红 ✅ |
+| W4c | 改 `nativeFetchAll` 合并规则文案 | `nativefetch.test.mjs` | 真源码绿 / 改坏红 ✅ |
+| W5 | 制造悬空 import（`nativeAutoFetchHandler`） | 本次新发现的 P0（见 7.5）——旧门禁不覆盖 | 已修复 + 全仓扫描补位 |
+
+### 7.5 W5 终验发现并修复的一处 P0
+
+- **问题**：`app.js` 曾从 `native-fetch.js` 导入 `nativeAutoFetchHandler`，但该符号在设计从"handler + app.js 适配行"改为"模块顶层原样挂载"后已不复存在。浏览器/WebView 对"导入不存在的命名导出"是**模块链接期 SyntaxError，整页空白**。`check-syntax.sh` 只验单文件语法、verify-web 只验文件存在与文本锚点，均不验跨模块命名导出解析，故此前全绿却带病。
+- **修复**：删掉 app.js 该 import 项及 `web-source.mjs` FN_OWNER 中对应死条目。修复后全量门禁复跑全绿。
+- **补位**：新增独立脚本 `scripts/check-imports.mjs`（静态扫描 app.js + js 目录全部 .js 的 import/export 命名链接，不执行模块、不改任何门禁本体）。当前结果 **34 个文件、0 悬空导入**；已用故意注入的假导入验证"改坏必红"（rc=1）。它未挂进 `npm run check`（不改门禁链），需时手动 `node scripts/check-imports.mjs`；建议后续 CI 里单列一步固化。
+
+### 7.6 v153 终验矩阵（实测，全部 rc=0）
+
+| 门禁 | 结果 |
+|---|---|
+| web `npm run check` | ✅ 544/544、tsc 0 error、check-version/syntax/calendar 全过（shelf-health 软哨兵 39 天，恒 0） |
+| 私有仓 `verify-web.sh` | ✅ rc=0，**闭包 34 个 JS 文件**（v152 的 28 → 34，新增 6 模块），2g cfgOut 切节、G2 回调、36 方法均过 |
+| 私有仓 pytest | ✅ `1134 passed, 10 skipped, 23 subtests` |
+| `check_bridge_guard.py` | ✅ rc=0，`@JavascriptInterface` **43 处不减**、36 方法逐个问 `ours()`、两条 PurgeLegacy `re.M` 命中 |
+| D0 负向测试 | ✅ 11 passed |
+| 全仓 import/export 链接 | ✅ 0 悬空导入（本次新增扫描） |
+
+### 7.7 推送 / 发版（另立任务，本次未做）
+
+- **未推送、未发版**。web ahead **24**（交接基线 19 + W1/W3/W2/W4/W5 五个本地提交）、data ahead **6**（交接基线 5 + W1 为适配 2g 闭包新布局提交的 `5ba7e17` 夹具更新）。
+- 两仓**必须同批推送**：B10-EXT 后私有仓门禁已扫闭包，只推一仓会让 CI 用旧门禁扫新模块而漏检。
+- ⚠️ **推送前轮换 GitHub PAT**（令牌曾在历史对话明文出现）；发版需与新 APK 同批（SHELL 只加不删已保证旧 APK 镜像兼容）。

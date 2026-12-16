@@ -88,7 +88,7 @@ import { exportFullBackup, importFullBackup, setBackupDeps } from "./js/domain/b
 import { nativeFetchAvailable, bridgeMissingMsg, syncAppOnly, setShellDeps } from "./js/core/native-shell.js";
 import { aixhubLoggedIn, setAuthDeps } from "./js/core/native-auth.js";
 import { nativeFetchAll, autoFillRules, autoFillRegCode, rulesOrgOk, renderNavSheetRegHints,
-  nativeAutoFetchHandler, setFetchDeps } from "./js/core/native-fetch.js";
+  setFetchDeps } from "./js/core/native-fetch.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
