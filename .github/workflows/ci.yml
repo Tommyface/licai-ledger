@@ -40,7 +40,12 @@ jobs:
         run: |
           node --check app.js
           node --check sw.js
-          for f in js/core/*.js js/domain/*.js; do node --check "$f"; done
+          for f in js/core/*.js js/domain/*.js js/ui/*.js; do node --check "$f"; done
+
+      # W5 终验发现过 app.js import 了一个不存在的命名导出（nativeAutoFetchHandler）：
+      # 单文件语法检查抓不到，浏览器却会在模块链接期整页空白。此门禁专治跨模块悬空导入。
+      - name: import/export 链接检查
+        run: node scripts/check-imports.mjs
 
       # JSDoc + @ts-check 的类型校验（不打包、不产物，只做静态类型检查）
       - name: 类型检查（tsc --noEmit）

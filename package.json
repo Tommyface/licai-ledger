@@ -7,6 +7,6 @@
   "test": "node --test tests/*.test.mjs",
   "typecheck": "tsc -p jsconfig.json",
   "shelf-health": "node scripts/check-shelf-freshness.mjs",
-  "check": "bash scripts/check-version.sh && bash scripts/check-syntax.sh && node scripts/check-calendar.mjs && npm run typecheck && npm test && npm run shelf-health"
+  "check": "bash scripts/check-version.sh && bash scripts/check-syntax.sh && node scripts/check-imports.mjs && node scripts/check-calendar.mjs && npm run typecheck && npm test && npm run shelf-health"
  }
 }
