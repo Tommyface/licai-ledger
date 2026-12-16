@@ -43,7 +43,10 @@ test("错误口令拒绝：报「口令不对，或文件已损坏」", async ()
 test("容器结构：magic/版本/KDF 参数/盐 16B/IV 12B", async () => {
   const container = JSON.parse(await BK.bkEncrypt({ web: { data: "x" } }, "口令测试12345"));
   assert.equal(container.magic, MAGIC);
-  assert.ok(MAGIC && MAGIC !== "licai-full-backup" ? true : true); /* magic 值存在即可，具体串不锁定 */
+  /* C3：原为 `MAGIC !== "licai-full-backup" ? true : true`（恒真死断言）。BK_MAGIC 本就
+     等于 "licai-full-backup"，且若 BK_MAGIC 被删成 undefined，上一行 assert.equal 会假通过。
+     改成真实的存在性断言：magic 必须是非空字符串，仍不锁定具体串（符合原注释意图）。 */
+  assert.ok(MAGIC && typeof MAGIC === "string" && MAGIC.length > 0, "magic 值必须存在且非空（具体串不锁定）");
   assert.equal(container.v, 1);
   assert.equal(container.kdf.name, "PBKDF2-SHA256");
   assert.equal(container.kdf.iter, ITER);
