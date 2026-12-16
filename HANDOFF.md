@@ -295,3 +295,15 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
 - **W3 测试解耦**（数据源适配、匹配式/文案不变）：`web-source.mjs` 登记 `monitor` 归属 + 21 函数 FN_OWNER；7 个测试文件数据源切换——`app_core.test.mjs`（监控职责边界/降级改 `sourceOf("monitor")`）、`quota.test.mjs`（import 接线/桥透传/正式监控主干 20 行断言改读 monitor.js，window 桥接表两行仍读 app.js）、`monitor_v131.test.mjs`、`ccb_quota_v132.test.mjs`、`redeem_v129.test.mjs`（监控接线断言改读 monitor.js）。
 - **终验矩阵**：web `npm run check` 544/544 + tsc 0 error + version/syntax/imports/calendar 全绿；import 闭包 40 模块（+monitor）全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v159、G2 桥锚点通过；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（注入槽生效、DATA live binding、`_navDone` 共享、nativeMonitor 降级/超时、monitorWatch 双轨）全过。
 - **本地提交，未推送**。五刀累计 app.js 从 4335 降至约 3233 行；P1「继续拆 app.js 大块」的既定候选已全部处理。v155–v159 五个本地提交均待推送决策。
+
+### 8.8 货架排行（v160，新增功能 · 非拆分）
+
+- **来源**：用户提供了一张别人「微众匿名货架」项目的展示截图（深色宽屏：①我的关注&实时额度卡 + ②全量货架真实净值排行10列表格），要求学习展示方式、融入手机 app。方案见 `/workspace/货架排行展示实现方案.md`。
+- **取舍**：学排版逻辑（关注卡在上 + 全量排行在下 + 分类chips + 收益突出 + 曲线下钻），**不照搬**深色主题与 10 列硬表格（我们是 520px 浅色红涨绿跌 app）。手机端改成「卡片流默认 + 紧凑表格可切」双档。
+- **复用现成零件（零重写）**：459 只货架静态索引 `webank-shelf.js`（期限/风险/形态）+ `board.js`/`navStats`（近1月/7日/14日年化、万收）+ `monitor.js` 快照（销售状态/额度）+ `cfg.watch`（关注）+ `svg-chart.js`/`openProdDetail`（曲线）。
+- **P0 数据层**：新增 `js/domain/shelf-rank.js`（纯函数）——`shelfRows` 合成行（收益只从账本净值、缺值诚实留「—」，不拿静态字段臆造；状态/额度只从匿名快照；关注来自 cfg.watch）、`shelfFilter`（形态/持有期/搜索/仅在售/隐藏零收益）、`shelfSort`（无值恒后排）、`shelfClassChips`/`shelfPeriodChips`。10 单测。web-source.mjs 登记归属。
+- **P1 渲染层**：新增 `js/ui/shelf-rank-view.js`（纯模板）——`shelfCardsHtml`/`shelfTableHtml`/`shelfWatchHtml`，吃合成行 + 注入的格式化函数，输出 HTML。6 单测。
+- **P1/P2 接线**：产品页加分段控件 `[收益对比表 | 货架排行]`（不改底部导航）；app.js 增 `prodTab`/`shelf*` UI 状态与 14 个入口函数，全挂 window 桥接表；`go(pg-prod)` 按 tab 渲染；关注切换复用 `monitorWatchOne`（与 cfg.watch 同一真源）；每页 50 + 加载更多；紧凑表格复用 `boardtbl` 两行表头 + sticky 首列。
+- **纯网页改动**：不动 Java 桥、不新增 `window.__` 方法 → 桥契约零变化，**无需重新出包**（v48 起页面走本机镜像自动换版）。
+- **终验矩阵**：web `npm run check` 560/560 + tsc 0 error + version/syntax/imports/calendar 全绿；import 闭包 42 模块全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v160；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（真实 459 索引合成、筛选排序、两档渲染无 undefined、7 入口桥接、SHELL 齐）全过。
+- **本地提交，未推送**。v160。

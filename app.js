@@ -113,6 +113,12 @@ import { DISC_STATUS_TEXT, discStatusText, holdingsCard, discCard, openDisc, sav
    renderMonitor 供 go() 调用，_navDone 走 setMonitorDeps 注入。 */
 import { monitorCfgSave, monitorRefresh, monitorStart, monitorStop, monitorWatchAll,
   monitorWatchNone, monitorWatchOne, renderMonitor, setMonitorDeps } from "./js/domain/monitor.js";
+/* 货架排行（产品页）：数据合成/筛选/排序纯函数 + 纯模板渲染层。
+   数据以账本净值为准，货架静态索引只做字段增强，销售状态/额度取监控快照，
+   缺值一律诚实留「—」。渲染层只吃合成行 + 格式化函数，不碰 DOM。 */
+import { shelfRows, shelfFilter, shelfSort, shelfClassChips, shelfPeriodChips,
+  saleText, quotaText, CLS_LABEL, PERIOD_LABEL } from "./js/domain/shelf-rank.js";
+import { shelfCardsHtml, shelfTableHtml, shelfWatchHtml, TABLE_SORT_KEY } from "./js/ui/shelf-rank-view.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -128,7 +134,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v159";
+const APP_VER = "v160";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -221,6 +227,10 @@ let UI = { range: "day", groupBy: "inst", calY: 0, calM: 0, selDate: "", activeP
      v54 起持有天数那一列已下线，默认键跟着落到表里第一列数字上）
      bdCols = "" 表示这台设备还没选过列模式，此时按屏宽给默认（见 bdMode()） */
   bdQ: "", bdInst: "", bdSort: "a7", bdAsc: false, bdCols: "",
+  /* 货架排行（产品页第二个子视图）：维度/分类/搜索/仅在售/隐藏零收益/排序/视图/分页。
+     prodTab="board" 看收益对比表，"shelf" 看货架排行；shelfDim="cls" 按形态、"period" 按持有期。 */
+  prodTab: "board", shelfDim: "cls", shelfCls: "all", shelfQ: "", shelfOnSale: false,
+  shelfHideZero: false, shelfSort: "a7", shelfAsc: false, shelfView: "cards", shelfPage: 1,
   /* 资产月报（v55）：当前查看的月份。0 = 还没打开过，首次打开落到最近一个有收益变动的月份 */
   repY: 0, repM: 0 };
 
@@ -978,6 +988,117 @@ function clearBdSearch() {
   renderBoard();
 }
 
+/* ---------- 产品页 · 货架排行（P1）----------
+   排版学参考项目的「关注卡在上 + 全量排行在下 + 分类chips + 收益突出」，
+   但手机端改成卡片流为主、紧凑表格为辅，浅色主题沿用红涨绿跌。
+   数据：账本净值出年化/万收，货架459只静态索引出期限/风险/形态，监控快照出状态/额度，
+   关注来自 cfg.watch（与监控页同一真源）。所有取数/筛选/排序在 shelf-rank.js，模板在 view 层。 */
+const SHELF_FMT = {
+  pct: (v) => (v === null || v === undefined ? "—" : pctBd(v)),
+  wan: (v) => (v === null || v === undefined ? "—" : wan2(v)),
+  cls: (v) => cls(v),
+  esc: (s) => esc(s),
+};
+/** 账本指标封装：navStats + lastNum，交给 shelfRows 合成 */
+function shelfMetrics(p) {
+  const st = navStats(p);
+  return { a7: lastNum(st.a7), a14: lastNum(st.a14), a30: lastNum(st.a30), wan: lastNum(st.wan) };
+}
+/** 合成全量行（每次渲染重算，数据量=账本产品数，与收益表同量级） */
+function shelfAllRows() {
+  const cfg = monitorCfgLoad();
+  return shelfRows({
+    shelf: WEBANK_SHELF, products: DATA.products,
+    snapshot: MONITOR_ST.snapshot, watch: cfg.watch,
+    metrics: shelfMetrics, label: prodLabel,
+  });
+}
+const SHELF_PAGE_SIZE = 50;
+function shelfViewState() {
+  return { dim: UI.shelfDim, cls: UI.shelfCls, q: UI.shelfQ,
+    onlyOnSale: UI.shelfOnSale, hideZero: UI.shelfHideZero };
+}
+function renderShelf() {
+  if (!$("shelfList")) return;
+  /* 分段控件高亮 */
+  document.querySelectorAll("#pg-prod .seg-prod button").forEach(b => b.classList.toggle("on", b.dataset.tab === UI.prodTab));
+  const boardBox = $("prodBoardBox"), shelfBox = $("prodShelfBox");
+  if (boardBox) boardBox.style.display = UI.prodTab === "board" ? "" : "none";
+  if (shelfBox) shelfBox.style.display = UI.prodTab === "shelf" ? "" : "none";
+  if (UI.prodTab !== "shelf") return;
+
+  const all = shelfAllRows();
+  /* 关注区（区块①）：只放关注的少数 */
+  const watched = all.filter(r => r.watched);
+  if ($("shelfWatchCount")) $("shelfWatchCount").textContent = watched.length + " 只";
+  if ($("shelfWatch")) $("shelfWatch").innerHTML = shelfWatchHtml(all, SHELF_FMT);
+  /* 状态徽章：监控是否在跑 */
+  const st = MONITOR_ST.status;
+  if ($("shelfRunBadge")) {
+    $("shelfRunBadge").textContent = st && st.running ? "● 监控中" : "○ 未启动";
+    $("shelfRunBadge").className = "shelf-run " + (st && st.running ? "on" : "");
+  }
+  /* chips：形态或持有期，按当前维度 */
+  const chips = UI.shelfDim === "period" ? shelfPeriodChips(all) : shelfClassChips(all);
+  const labelOf = (k) => UI.shelfDim === "period" ? PERIOD_LABEL[k] : CLS_LABEL[k];
+  if ($("shelfChips")) {
+    $("shelfChips").innerHTML = `<button class="chip${UI.shelfCls === "all" ? " on" : ""}" onclick="setShelfCls('all')">全部 ${all.length}</button>`
+      + chips.map(c => `<button class="chip${UI.shelfCls === c.key ? " on" : ""}" onclick="setShelfCls('${c.key}')">${esc(labelOf(c.key) || c.key)} ${c.n}</button>`).join("");
+  }
+  if ($("shelfDimCls")) $("shelfDimCls").classList.toggle("on", UI.shelfDim === "cls");
+  if ($("shelfDimPeriod")) $("shelfDimPeriod").classList.toggle("on", UI.shelfDim === "period");
+  if ($("shelfSort")) $("shelfSort").value = UI.shelfSort;
+  if ($("shelfOnSale")) $("shelfOnSale").checked = UI.shelfOnSale;
+  if ($("shelfHideZero")) $("shelfHideZero").checked = UI.shelfHideZero;
+  if ($("shelfSearch") && document.activeElement !== $("shelfSearch")) $("shelfSearch").value = UI.shelfQ;
+  /* 视图切换 */
+  document.querySelectorAll("#shelfViewSwitch button").forEach(b => b.classList.toggle("on", b.dataset.view === UI.shelfView));
+  /* 筛选 + 排序 */
+  let list = shelfFilter(all, shelfViewState());
+  const skey = TABLE_SORT_KEY[UI.shelfSort] || UI.shelfSort;
+  list = shelfSort(list, skey, UI.shelfAsc);
+  if ($("shelfCount")) $("shelfCount").textContent = `共 ${all.length} 只 · 显示 ${list.length}`;
+  /* 分页：先切出当前页 */
+  const shown = list.slice(0, UI.shelfPage * SHELF_PAGE_SIZE);
+  const more = shown.length < list.length;
+  if ($("shelfList")) {
+    $("shelfList").innerHTML = UI.shelfView === "table"
+      ? shelfTableHtml(shown, SHELF_FMT, UI.shelfSort, UI.shelfAsc)
+      : shelfCardsHtml(shown, SHELF_FMT);
+  }
+  if ($("shelfMore")) $("shelfMore").style.display = more ? "" : "none";
+  if ($("shelfMoreBtn")) $("shelfMoreBtn").textContent = more ? `加载更多（还有 ${list.length - shown.length} 只）` : "";
+}
+function setProdTab(tab) {
+  UI.prodTab = tab;
+  try { localStorage.setItem("licai_prod_tab", tab); } catch (e) {}
+  renderShelf(); if (tab === "board") renderBoard();
+}
+function setShelfDim(dim) { UI.shelfDim = dim; UI.shelfCls = "all"; UI.shelfPage = 1; renderShelf(); }
+function setShelfCls(k) { UI.shelfCls = (UI.shelfCls === k && k !== "all") ? "all" : k; UI.shelfPage = 1; renderShelf(); }
+function onShelfSearch() { UI.shelfQ = ($("shelfSearch") ? $("shelfSearch").value : "").trim(); UI.shelfPage = 1; renderShelf(); }
+function clearShelfSearch() { UI.shelfQ = ""; if ($("shelfSearch")) $("shelfSearch").value = ""; UI.shelfPage = 1; renderShelf(); }
+function toggleShelfOnSale() { UI.shelfOnSale = !!( $("shelfOnSale") && $("shelfOnSale").checked ); UI.shelfPage = 1; renderShelf(); }
+function toggleShelfHideZero() { UI.shelfHideZero = !!( $("shelfHideZero") && $("shelfHideZero").checked ); UI.shelfPage = 1; renderShelf(); }
+function setShelfSort(k) {
+  if (UI.shelfSort === k) UI.shelfAsc = !UI.shelfAsc;
+  else { UI.shelfSort = k; UI.shelfAsc = false; }
+  UI.shelfPage = 1; renderShelf();
+}
+function setShelfView(v) { UI.shelfView = v; renderShelf(); }
+function shelfMore() { UI.shelfPage++; renderShelf(); }
+/** 关注切换：复用监控页的 monitorWatchOne（与 cfg.watch 同一真源），再刷新排行 */
+function shelfToggleWatch(code) {
+  if (!code) return toast("该产品没有货架代码，无法加入监控", 2600);
+  monitorWatchOne(code, "webank");
+  renderShelf();
+}
+/** 手动刷新货架快照（与监控页共用 monitorRefresh，回包带状态+快照） */
+async function shelfRefresh() {
+  await monitorRefresh();
+  renderShelf();
+}
+
 /* ---------- 设置页同步状态 ---------- */
 /* 顶栏胶囊：文案口径在 js/domain/syncstatus.js（纯函数、有测试），这里只负责写字。
    每次推送成功 / 失败 / 重试排期变化都要调一次，别再学 v45 那样在成功那一刻
@@ -1013,7 +1134,8 @@ function go(pid) {
   /* v45：原「产品」页的两张卡片整体搬到「交易」页，所以进交易页要把产品列表
      一起渲染（renderProd 内部会顺带刷产品收益表）；「产品」页只剩收益对比表。 */
   if (pid === "pg-trade") { renderTrade(); renderProd(); }
-  if (pid === "pg-prod") renderBoard();
+  /* v45：产品页两个子视图（收益对比表 / 货架排行），按 prodTab 渲染当前那个 */
+  if (pid === "pg-prod") { renderBoard(); renderShelf(); }
   if (pid === "pg-set") renderSet();
   /* v127：额度监控独立页 —— 切过去才渲染，别在首屏扫一遍产品列表。 */
   if (pid === "pg-monitor") renderMonitor();
@@ -3070,6 +3192,8 @@ Object.assign(window, {
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,
   monitorWatchOne, monitorWatchAll, monitorWatchNone,
+  setProdTab, setShelfDim, setShelfCls, setShelfSort, setShelfView, shelfToggleWatch, shelfRefresh,
+  onShelfSearch, clearShelfSearch, toggleShelfOnSale, toggleShelfHideZero, shelfMore,
   saveProduct, saveSyncCfg, saveTrade, setBdInst, setBdSort, setDetInst, setDetSort, setDetTab, setGroup, setProdOv, setRepMonth,
   setProdRange, setRange, setNotifyQuiet, setNotifyThresh, setNotifyThreshVal, clearNotifyMuted, syncPull, syncPush, toggleBdCols, toggleHide, toggleNotify, triggerFetch
 });

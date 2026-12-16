@@ -338,6 +338,40 @@ details.card:not([open]) > summary{margin-bottom:0}
 .det-tools .chips{margin:0}
 .det-tools .chip{font-size:11.5px;padding:4px 10px}
 .det-tools .actin input{font-size:13px;padding:9px 11px}
+/* ---------- 货架排行（P1）---------- */
+.seg-prod button.on{background:var(--brand);color:#fff;border-color:var(--brand)}
+.shelf-run{font-size:11px;color:var(--ink3)}
+.shelf-run.on{color:var(--down);font-weight:650}
+/* 关注区 */
+.shelf-wrow{display:flex;flex-direction:column;gap:2px;padding:8px 0;border-top:1px solid var(--line)}
+.shelf-wrow:first-child{border-top:0}
+.shelf-nm{font-size:12.5px;font-weight:600;text-align:left}
+.shelf-wmetrics{display:flex;gap:16px;font-size:11px;color:var(--ink2)}
+.shelf-wst{font-size:11px}
+/* 卡片流：每卡三行 */
+.shelf-card{border:1px solid var(--line);border-radius:12px;padding:10px 11px;margin-bottom:9px;background:var(--card)}
+.shelf-hd{display:flex;align-items:center;gap:8px}
+.shelf-star{flex:none;width:26px;height:26px;border:0;background:none;color:var(--ink3);font-size:19px;line-height:1;cursor:pointer;padding:0}
+.shelf-star.on{color:var(--gold)}
+.shelf-hd .shelf-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.shelf-sub{font-size:10.5px;color:var(--ink3);margin:2px 0 8px 34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shelf-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-left:34px}
+.shelf-num{display:flex;flex-direction:column;align-items:center;gap:1px}
+.shelf-num .k{font-size:9.5px;color:var(--ink3)}
+.shelf-num b{font-size:12px;font-variant-numeric:tabular-nums}
+.shelf-ft{display:flex;align-items:center;gap:8px;margin:8px 0 0 34px;font-size:10.5px}
+.shelf-st{padding:1px 6px;border-radius:6px;background:var(--track);color:var(--ink2)}
+.shelf-st.on{background:#eaf6ee;color:#26733f}
+.shelf-st.off{background:#fdf3e7;color:#a86a12}
+.shelf-quota{color:var(--ink2)}
+.shelf-curve{margin-left:auto;font-size:11px}
+/* 紧凑表格档：复用 boardtbl 的 sticky 首列与两行表头，列宽另定 */
+.shelftbl{min-width:360px}
+.shelftbl .c-nm{width:118px}
+.shelftbl .c-a{width:50px}
+.shelftbl .c-wan{width:40px}
+.shelftbl .c-st{width:64px;white-space:normal}
+.shelftbl .c-q{width:48px}
 .cal-nav{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
 .cal-nav button{border:1px solid var(--line);background:#fff;width:30px;height:30px;border-radius:9px;cursor:pointer;color:var(--brand);font-family:inherit;font-size:15px}
 .cal-nav b{font-size:14px}
@@ -958,6 +992,11 @@ details.card:not([open]) > summary{margin-bottom:0}
        v45：产品管理内容已迁往「交易」页，本页换成可按机构筛选、可按列排序的收益对比表。
        v48：表头两行竖排 + 精简/全部两种列模式，右上角那颗按钮就是切换器。 -->
   <div class="page" id="pg-prod">
+    <div class="seg-prod" style="display:flex;gap:6px;margin-bottom:12px">
+      <button class="chip on" data-tab="board" onclick="setProdTab('board')" style="flex:1">收益对比表</button>
+      <button class="chip" data-tab="shelf" onclick="setProdTab('shelf')" style="flex:1">货架排行</button>
+    </div>
+    <div id="prodBoardBox">
     <div class="card">
       <div class="card-t"><h2>产品收益表</h2>
         <div style="display:flex;gap:6px;align-items:center">
@@ -991,6 +1030,52 @@ details.card:not([open]) > summary{margin-bottom:0}
         近 14 / 30 日年化默认收在「全部」里（七列在 360 屏铺满到卡片边缘；320 极窄屏默认走精简档，手动切「全部」会横滑，右边那道渐影就是提示），
         「净值披露日」列取本轮抓取记录里该产品的官方披露日，没有记录时回退账本最新净值日，都没有显示「—」；这是披露日期、不是抓取时刻；
         这个选择只存本机、不跟其它设备同步。
+      </div>
+    </div>
+    </div><!-- /prodBoardBox -->
+
+    <!-- ===== 货架排行（学参考项目排版：关注卡 + 全量排行 + 分类chips） ===== -->
+    <div id="prodShelfBox" style="display:none">
+      <div class="card">
+        <div class="card-t"><h2>★ 我的关注 · 实时额度</h2>
+          <span class="hint" id="shelfRunBadge">○ 未启动</span></div>
+        <div id="shelfWatch"></div>
+        <div style="display:flex;gap:8px;margin-top:9px">
+          <button class="btn gh" style="flex:1" onclick="shelfRefresh()">刷新额度与状态</button>
+          <button class="btn gh" style="flex:1" onclick="go('pg-monitor')">监控设置</button>
+        </div>
+        <div class="foot" style="text-align:left;padding-top:9px">额度是<b>匿名货架参考值</b>，≠ 登录微众 App 后个人实际可买额度；销售状态与额度由 App 内前台服务抓取，网页版只读快照。数据以微众 App 核对为准。</div>
+      </div>
+      <div class="card">
+        <div class="card-t"><h2>全量货架排行</h2><span class="hint" id="shelfCount">—</span></div>
+        <div class="det-tools">
+          <div class="chips" id="shelfChips" style="margin:0 0 8px"></div>
+          <div style="display:flex;gap:8px;margin:0 0 8px">
+            <button class="chip" onclick="setShelfDim('cls')" id="shelfDimCls">按形态</button>
+            <button class="chip" onclick="setShelfDim('period')" id="shelfDimPeriod">按持有期</button>
+          </div>
+          <div class="actin" style="margin-bottom:8px">
+            <input id="shelfSearch" placeholder="搜索产品名称、代码或理财子" oninput="onShelfSearch()">
+            <button class="mini" onclick="clearShelfSearch()">清除</button>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-bottom:8px">
+            <label><input type="checkbox" id="shelfOnSale" onchange="toggleShelfOnSale()" style="width:15px;height:15px;vertical-align:middle"> 仅在售</label>
+            <label><input type="checkbox" id="shelfHideZero" onchange="toggleShelfHideZero()" style="width:15px;height:15px;vertical-align:middle"> 隐藏零收益</label>
+            <label>排序 <select id="shelfSort" onchange="setShelfSort(this.value)" style="border:1px solid var(--line);border-radius:8px;padding:3px 6px;font-family:inherit;font-size:12px;color:var(--ink);background:#fff">
+              <option value="a7">7日年化</option><option value="a14">14日年化</option><option value="a30">近1月年化</option>
+              <option value="wan">万份收益</option><option value="saleStatus">销售状态</option><option value="quota">参考额度</option><option value="name">产品名</option>
+            </select></label>
+          </div>
+        </div>
+        <div id="shelfViewSwitch" style="display:flex;gap:6px;margin-bottom:10px">
+          <button class="chip on" data-view="cards" onclick="setShelfView('cards')" style="flex:1">卡片流</button>
+          <button class="chip" data-view="table" onclick="setShelfView('table')" style="flex:1">紧凑表格</button>
+        </div>
+        <div id="shelfList"></div>
+        <div id="shelfMore" style="text-align:center;padding-top:10px">
+          <button class="btn gh" id="shelfMoreBtn" onclick="shelfMore()">加载更多</button>
+        </div>
+        <div class="foot" style="text-align:left;padding-top:9px">年化与万收取账本净值序列（样本不足显示「—」，不臆造）；期限/风险/形态取微众货架静态索引；销售状态/额度取匿名快照参考值。<b>点产品名看单位净值曲线，点 ☆ 加入关注池。</b></div>
       </div>
     </div>
   </div>

@@ -2,7 +2,7 @@
    外壳缓存优先；数据由 GitHub 同步，不走缓存
    注意：改 app.js / index.html 后必须把下面的 CACHE 版本号 +1，
         并与 app.js 里的 APP_VER 保持一致（scripts/check-version.sh 会校验）。 */
-const CACHE = "licai-ledger-v159";
+const CACHE = "licai-ledger-v160";
 const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.png", "./icon-512.png",
   /* 拆出去的 ES module：漏一个就会「index 新、模块旧」或装完离线打不开
      （check-version.sh 会从 app.js 的 import 逐层走一遍，比对这张表） */
@@ -56,7 +56,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* P1-W1 第四刀：GitHub 同步（Token 直连私有仓库） */
   "./js/domain/gh-sync.js",
   /* P1-W1 第五刀：v128 正式监控（微众匿名货架 + 我的产品池） */
-  "./js/domain/monitor.js"];
+  "./js/domain/monitor.js",
+  /* 货架排行（产品页第二个视图）：数据合成纯函数 + 渲染层 */
+  "./js/domain/shelf-rank.js", "./js/ui/shelf-rank-view.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：
