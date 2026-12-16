@@ -9,15 +9,15 @@ import { maskMoney, maskTone, esc, money, signMoney, pct, today } from "../core/
 import { monthList, monthReport, profitShares } from "../domain/monthly.js";
 import { settleLedger } from "../domain/position.js";
 import { openSheet } from "./sheet.js";
-
-let getData = () => ({ products: [], trades: [], settings: { hideAmount: false } });
+/* B10-EXT-W2：DATA 状态本体在 store.js，getData 改为读 live binding（保留包装名，调用点零改动）。 */
+import * as store from "../core/store.js";
+const getData = () => store.DATA;
 let getUI = () => ({});
 /** @type {(dates: string[], vals: number[], ov: unknown, fmt?: (v: number) => string) => string} */
 let svgChart = () => "";
 
-/** app.js 启动时注入一次：svgChart + DATA/UI 的 getter。 */
+/** app.js 启动时注入一次：svgChart + UI 的 getter（DATA 已改读 store）。 */
 export function configureMonthlyView(cfg = {}) {
-  if (typeof cfg.getData === "function") getData = cfg.getData;
   if (typeof cfg.getUI === "function") getUI = cfg.getUI;
   if (typeof cfg.svgChart === "function") svgChart = cfg.svgChart;
 }

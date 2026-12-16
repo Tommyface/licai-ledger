@@ -7,6 +7,14 @@ import { nativeFetchAvailable, bridgeMissingMsg, nativeNavFetch, nativeRulesFetc
 import { aixhubLoggedIn, aixhubCheck, aixhubPurgeLegacy, ledgermeLoggedIn, ledgermeClearNative, ledgermePurgeLegacy, renderAixhub, renderLedgerme, lsSet, lsDel } from "./native-auth.js";
 import { AIX_LS, LGM_LS } from "../core/auth-keys.js";
 import { $, esc, toast } from "../core/util.js";
+/* B10-EXT-W2：DATA/MANUAL 状态本体在 store.js。保留 getData/setData/getMANUAL/setMANUAL
+   这几个本地包装名，函数体内调用点零改动；它们直接读写 store 的 live binding，
+   不再由 setFetchDeps 注入 —— 消除状态双向耦合。 */
+import * as store from "../core/store.js";
+const getData = () => store.DATA;
+const setData = (v) => store.setData(v);
+const getMANUAL = () => store.MANUAL;
+const setMANUAL = (v) => store.setMANUAL(v);
 
 /* 反向注入槽 */
 let _nativeBusy = false;
@@ -61,10 +69,6 @@ var regHard;
 /** @type {any} */
 var assetHard;
 /** @type {any} */
-var getData, setData;
-/** @type {any} */
-var getMANUAL, setMANUAL;
-/** @type {any} */
 var LS_DATA;
 /** @type {any} */
 var APP_VER;
@@ -100,10 +104,6 @@ export function setFetchDeps(d = {}) {
   if (typeof d.hardLine === "function") hardLine = d.hardLine;
   if (typeof d.regHard === "function") regHard = d.regHard;
   if (typeof d.assetHard === "function") assetHard = d.assetHard;
-  if (typeof d.getData === "function") getData = d.getData;
-  if (typeof d.setData === "function") setData = d.setData;
-  if (typeof d.getMANUAL === "function") getMANUAL = d.getMANUAL;
-  if (typeof d.setMANUAL === "function") setMANUAL = d.setMANUAL;
   if (d.LS_DATA !== undefined) LS_DATA = d.LS_DATA;
   if (d.APP_VER !== undefined) APP_VER = d.APP_VER;
   if (d.NAVSTATS_TMO_RE !== undefined) NAVSTATS_TMO_RE = d.NAVSTATS_TMO_RE;

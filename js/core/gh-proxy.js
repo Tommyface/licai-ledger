@@ -5,16 +5,18 @@
    window.__ghDone 适配行留 app.js（私有仓 G2 按 window.__xxx = 扫描），handler 本体在这里。
    _ghDone 导出给仍留 app.js 的 ghSet() 共用同一张回话表。 */
 
+/* B10-EXT-W2：SYNC owner 状态本体在 store.js，getSyncOwner 改为读 live binding。 */
+import * as store from "../core/store.js";
+const getSyncOwner = () => store.SYNC.owner || "";
+
 /* 反向注入槽：app.js 启动时 setGhDeps 一次；与 app-update 的 setUpdDeps 同一模式。 */
 let getToken = () => "";
-let getSyncOwner = () => "";
 let syncCfgOk = () => false;
 let syncCfgHas = () => false;
 let syncShellOld = () => false;
 
 export function setGhDeps(deps = {}) {
   if (typeof deps.getToken === "function") getToken = deps.getToken;
-  if (typeof deps.getSyncOwner === "function") getSyncOwner = deps.getSyncOwner;
   if (typeof deps.syncCfgOk === "function") syncCfgOk = deps.syncCfgOk;
   if (typeof deps.syncCfgHas === "function") syncCfgHas = deps.syncCfgHas;
   if (typeof deps.syncShellOld === "function") syncShellOld = deps.syncShellOld;

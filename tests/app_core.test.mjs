@@ -1501,8 +1501,9 @@ test("v69 __llmDone 只经由 llmMetaOf 读元信息，那句兜底话不许当�
    SYNC 去掉 token、DOM 不回显之后它才转绿。不许为了让门禁变绿删掉它。 */
 
 test("队列1（v80 预备）：同步配置里不许有 token 字段，GitHub 细粒度 token 只能待在本机加密区", () => {
-  /* 1) SYNC 的形状：非敏感字段随便留，token 这一格不许再有 */
-  const m = APP_SRC.match(/let SYNC = \{[^}]*\};/);
+  /* 1) SYNC 的形状：非敏感字段随便留，token 这一格不许再有
+     B10-EXT-W2：SYNC 状态本体移到 js/core/store.js（数据源适配，断言语义不变）。 */
+  const m = sourceOf("js/core/store.js").match(/export let SYNC = \{[^}]*\};/);
   assert.ok(m, "SYNC 的初始化字面量找不到了：切片失败必须显式报错，不许静默放行");
   assert.ok(!/\btoken\s*:/.test(m[0]),
     "SYNC 里还有 token 字段：saveSync() 会把整份 JSON 写进 localStorage 的 licai_ledger_sync_v1");

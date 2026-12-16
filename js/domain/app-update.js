@@ -8,20 +8,21 @@
    handler 本体在这里。LS_UPD 常量也留在 app.js（备份簇读它）；本模块自持同一键值供 saveUpd 用。 */
 import { $, esc, toast } from "../core/util.js";
 import { readRelease, updateVerdict } from "./update.js";
+/* B10-EXT-W2：SYNC 状态本体在 store.js，getSync 改为读 live binding（保留包装名，调用点零改动）。 */
+import * as store from "../core/store.js";
+const getSync = () => store.SYNC;
 
 const LS_UPD = "licai.upd";
 /* 反向注入槽：app.js 启动时注入一次；箭头函数延迟取值，重新赋值也跟得上。 */
 /** @type {() => (method: string, url: string, body?: any) => Promise<any>} */
 let getGhReq = () => { throw new Error("GitHub 请求通道还没注入"); };
 let syncCfgOk = () => false;
-let getSync = () => ({ owner: "", repo: "" });
 let stampOf = (ms) => String(ms);
 let GH = "https://api.github.com";
 
 export function setUpdDeps(deps = {}) {
   if (typeof deps.getGhReq === "function") getGhReq = deps.getGhReq;
   if (typeof deps.syncCfgOk === "function") syncCfgOk = deps.syncCfgOk;
-  if (typeof deps.getSync === "function") getSync = deps.getSync;
   if (typeof deps.stampOf === "function") stampOf = deps.stampOf;
   if (typeof deps.GH === "string") GH = deps.GH;
 }

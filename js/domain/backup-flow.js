@@ -8,18 +8,16 @@
 import { bkEncrypt, bkDecrypt } from "./backup-crypto.js";
 import { setUpdState } from "./app-update.js";
 import { AIX_LS, LGM_LS } from "../core/auth-keys.js";
+/* B10-EXT-W2：SYNC/SYNC_ST/DATA 的状态本体在 store.js（live binding），
+   读写直接走 store，不再经 setBackupDeps 注入 getter/setter —— 消除状态双向耦合。 */
+import { SYNC, SYNC_ST, setData, setSync, setSyncSt } from "../core/store.js";
 
-/* 反向注入槽：app.js 启动时 setBackupDeps 一次。 */
+/* 反向注入槽：app.js 启动时 setBackupDeps 一次（只剩函数型依赖与常量）。 */
 let APP_VER = "", LS_DATA = "", LS_SYNC = "", LS_ST = "", LS_NOTIFY = "", LS_MANUAL = "", LS_UPD = "";
 let toast = /** @type {any} */ (() => {}), today = /** @type {any} */ (() => ""), esc = /** @type {any} */ ((s) => s);
 let applyCalendarConfig = /** @type {any} */ (() => {}), saveLocal = /** @type {any} */ (() => {});
 let renderHome = /** @type {any} */ (() => {}), renderTrade = /** @type {any} */ (() => {}), renderProd = /** @type {any} */ (() => {}), renderSet = /** @type {any} */ (() => {});
 let getLlmBridge = () => null;
-let getSync = () => ({ owner: "" });
-/* owner 只读占位：注入后经 getter 延迟取 app.js 的 SYNC.owner，保留 SYNC.owner 字面（测试/契约按字面断言）。 */
-const SYNC = { get owner() { try { return getSync().owner || ""; } catch (e) { return ""; } } };
-let getSyncSt = () => ({});
-let setData = /** @type {any} */ (() => {}), setSync = /** @type {any} */ (() => {}), setSyncSt = /** @type {any} */ (() => {});
 
 export function setBackupDeps(deps = {}) {
   const d = deps;
@@ -40,11 +38,6 @@ export function setBackupDeps(deps = {}) {
   if (typeof d.renderProd === "function") renderProd = d.renderProd;
   if (typeof d.renderSet === "function") renderSet = d.renderSet;
   if (typeof d.getLlmBridge === "function") getLlmBridge = d.getLlmBridge;
-  if (typeof d.getSync === "function") getSync = d.getSync;
-  if (typeof d.getSyncSt === "function") getSyncSt = d.getSyncSt;
-  if (typeof d.setData === "function") setData = d.setData;
-  if (typeof d.setSync === "function") setSync = d.setSync;
-  if (typeof d.setSyncSt === "function") setSyncSt = d.setSyncSt;
 }
 
 /* App 加密槽桥：判「方法在不在」，与 gh 桥同一口径。
@@ -161,8 +154,8 @@ export async function importFullBackup() {
         Object.values(AIX_LS).forEach(k => put(k, (w.aix || {})[k] || ""));
         Object.values(LGM_LS).forEach(k => put(k, (w.lgm || {})[k] || ""));
         try { setData(Object.assign({ products: [], trades: [], settings: {} }, JSON.parse(w.data))); } catch (e) { }
-        try { setSync(Object.assign(getSync(), JSON.parse(w.sync || "{}"))); } catch (e) { }
-        try { setSyncSt(Object.assign(getSyncSt(), JSON.parse(w.st || "{}"))); } catch (e) { }
+        try { setSync(Object.assign(SYNC, JSON.parse(w.sync || "{}"))); } catch (e) { }
+        try { setSyncSt(Object.assign(SYNC_ST, JSON.parse(w.st || "{}"))); } catch (e) { }
         applyCalendarConfig(); saveLocal();
         if (hasKeys) {
           const n = await bkRestoreSlots(payload.slots);

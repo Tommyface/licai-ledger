@@ -33,6 +33,8 @@ const FILES = {
   "native-auth": "js/core/native-auth.js",
   "native-fetch": "js/core/native-fetch.js",
   "llm-ui": "js/domain/llm-ui.js",
+  /* B10-EXT-W2：跨模块可变状态单一真源 */
+  store: "js/core/store.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",

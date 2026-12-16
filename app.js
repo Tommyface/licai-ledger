@@ -89,6 +89,10 @@ import { nativeFetchAvailable, bridgeMissingMsg, syncAppOnly, setShellDeps } fro
 import { aixhubLoggedIn, setAuthDeps } from "./js/core/native-auth.js";
 import { nativeFetchAll, autoFillRules, autoFillRegCode, rulesOrgOk, renderNavSheetRegHints,
   setFetchDeps } from "./js/core/native-fetch.js";
+/* B10-EXT-W2：跨模块可变状态的单一真源。app.js 与 domain/core 模块都读同一份
+   live binding；状态重新赋值统一走 setXxx（见下方各赋值点）。 */
+import { DATA, SYNC, SYNC_ST, MANUAL, setData, setSync, setSyncSt, setMANUAL }
+  from "./js/core/store.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -104,7 +108,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v153";
+const APP_VER = "v154";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -159,8 +163,7 @@ function navSrcText(info) {
    }],
    settings:{ hideAmount:false }
  }
-*/
-let DATA = { products: [], trades: [], settings: { hideAmount: false } };
+   B10-EXT-W2：DATA 的状态本体移到 js/core/store.js（live binding），重新赋值走 setData()。 */
 /* owner / repo 预填本台账的默认仓库（v46）：这是个人台账，不是给别人装的产品，
    首次配置真正缺的只有 Token 一格。换仓库 / 换文件路径的口子留在同步面板的
    「高级」里，没有删。 */
@@ -175,7 +178,7 @@ let DATA = { products: [], trades: [], settings: { hideAmount: false } };
    老用户磁盘上那份明文键由 syncPurgeLegacy() 装载即删（只删不读、不拿去试请求）。
    B1 窗口期：v80 页面先上线、新 APK 还没出时，v79 壳有 NativeNav 但不认识第四槽 ——
    syncShellOld() 认出来给一句实话，绝不静默发一发空 token 请求。 */
-let SYNC = { owner: "Tommyface", repo: "licai-data", path: "licai-data.json", sha: "", auto: true };
+/* SYNC 状态本体在 store.js（live binding），重新赋值走 setSync()。 */
 let SYNC_MEM_TOKEN = "";   /* 网页版专用：只在内存里，绝不进 localStorage / DOM */
 /* v81 第 4 步：云端规则 feed 的路径，与「披露原文摘录」的内存态。
    product-rules.json 是私有仓里 Update NAV 每天写的独立产物（第 1~3 步落地），
@@ -228,7 +231,7 @@ let DIRTY = false;
    全由它们算出来 —— 显示口径是纯函数，在 js/domain/syncstatus.js 里有测试。
    布尔 DIRTY 保留：既有五处判断读它比 `dirtyAt > 0` 直白，而且旧版本写的
    ".dirty" 值（"1"/"0"）要接着认得住。 */
-let SYNC_ST = { dirtyAt: 0, pushAt: 0, err: "", nextAt: 0, retryN: 0 };
+/* SYNC_ST 状态本体在 store.js（live binding），重新赋值走 setSyncSt()。 */
 const LS_ST = LS_SYNC + ".st";
 function stPersist() {
   try { localStorage.setItem(LS_ST, JSON.stringify(SYNC_ST)); } catch (e) { }
@@ -258,7 +261,7 @@ function saveLocal() {
 function loadLocal() {
   try {
     const s = localStorage.getItem(LS_DATA);
-    if (s) { const o = JSON.parse(s); DATA = Object.assign({ products: [], trades: [], settings: {} }, o); }
+    if (s) { const o = JSON.parse(s); setData(Object.assign({ products: [], trades: [], settings: {} }, o)); }
     const y = localStorage.getItem(LS_SYNC);
     if (y) {
       const o = JSON.parse(y);
@@ -273,7 +276,7 @@ function loadLocal() {
       }
     }
     DIRTY = localStorage.getItem(LS_DATA + ".dirty") === "1";   /* v32 P0-2 */
-    try { SYNC_ST = Object.assign(SYNC_ST, JSON.parse(localStorage.getItem(LS_ST) || "{}")); } catch (e) { }
+    try { setSyncSt(Object.assign(SYNC_ST, JSON.parse(localStorage.getItem(LS_ST) || "{}"))); } catch (e) { }
     /* 列模式只认这两个值：别的（包括旧版本写坏的值）一律当「没选过」，让屏宽来决定 */
     try { const m = localStorage.getItem(LS_BD); if (m === "full" || m === "lean") UI.bdCols = m; } catch (e) { }
     /* 老数据只有布尔、没有时间点：只能从「看见它还没推」的这一刻算起，
@@ -3479,7 +3482,7 @@ function renderMonitor() {
    主动去查最近一次 workflow_dispatch 运行。状态写进 localStorage：弹层关掉重开、
    或 PWA 被系统回收再打开，都还能看到上次结果（12 分钟上限自动收口，不会一直转圈）。 */
 const LS_MANUAL = "licai.manualFetch";
-let MANUAL = loadManual();
+setMANUAL(loadManual());   /* B10-EXT-W2：MANUAL 状态本体在 store.js，写入走 setMANUAL */
 let _manPollTimer = null, _manPolling = false;
 function loadManual() { try { return JSON.parse(localStorage.getItem(LS_MANUAL)) || {}; } catch (e) { return {}; } }
 function saveManual() { try { localStorage.setItem(LS_MANUAL, JSON.stringify(MANUAL)); } catch (e) { } }
@@ -3573,7 +3576,7 @@ function renderManBox() {
 }
 function resetManualFetch(silent) {
   clearTimeout(_manPollTimer); _manPolling = false;
-  MANUAL = {}; saveManual(); renderManBox();
+  setMANUAL({}); saveManual(); renderManBox();
   if (!silent) toast("已清除手动抓取记录");
 }
 /* 触发后追踪运行结果；重开弹层 / App 重启都会接着追 */
@@ -3658,7 +3661,7 @@ async function triggerFetch() {
   if (!syncCfgOk()) { toast("请先在「数据同步设置」里配置仓库与 Token"); return; }
   const btn = $("btnFetchNow");
   if (btn) { if (btn.disabled) return; btn.disabled = true; btn.textContent = "触发中…"; }
-  MANUAL = { state: "running", t0: Date.now(), runNo: "", runApiId: 0, dur: 0 };
+  setMANUAL({ state: "running", t0: Date.now(), runNo: "", runApiId: 0, dur: 0 });
   saveManual(); renderManBox();
   const dispatch = () => ghReq("POST",
     `${GH}/repos/${SYNC.owner}/${SYNC.repo}/actions/workflows/update_nav.yml/dispatches`,
@@ -3734,7 +3737,7 @@ async function syncPull(manual) {
        第二源只能补主源没补上的空白，读不到的那份自动不参与。 */
     const feed = await fetchRulesFeed(RULES_FEED_PATH);
     const offFeed = await fetchRulesFeed(OFFICIAL_FEED_PATH);
-    DATA = Object.assign({ products: [], trades: [], settings: {} }, remote);
+    setData(Object.assign({ products: [], trades: [], settings: {} }, remote));
     let rulesStat = null;
     if (feed || offFeed) {
       rulesStat = applyRulesFeeds(DATA, [
@@ -4168,7 +4171,7 @@ async function checkCloudUpdate() {
    ============================================================ */
 function clearAll() {
   if (!confirm("将清空本机全部产品与交易数据（云端不受影响），确定？")) return;
-  DATA = { products: [], trades: [], settings: { hideAmount: false } };
+  setData({ products: [], trades: [], settings: { hideAmount: false } });
   saveLocal(); renderHome(); renderTrade(); renderProd(); toast("已清空本地数据");
 }
 
@@ -4201,19 +4204,18 @@ Object.assign(window, {
   setUpdDeps({
     getGhReq: () => ghReq,
     syncCfgOk: () => syncCfgOk(),
-    getSync: () => SYNC,
     stampOf: (ms) => stampOf(ms),
     GH,
   });
   /* B10-T4：gh-proxy 的反向注入。ghReq 已从本文件搬到模块，上一行 getGhReq 不必改。 */
   setGhDeps({
     getToken: () => SYNC_MEM_TOKEN,
-    getSyncOwner: () => SYNC.owner,
     syncCfgOk: () => syncCfgOk(),
     syncCfgHas: () => syncCfgHas(),
     syncShellOld: () => syncShellOld(),
   });
-  /* B10-EXT-W2：备份流程反向注入。箭头函数延迟取值，setData/setSync/setSyncSt 显式写回 app.js 的 let。 */
+  /* B10-EXT-W2：备份流程反向注入。状态读写已改由 backup-flow.js 直接 import store.js
+     （DATA/SYNC/SYNC_ST 单一真源），这里只注入 app 层的函数与常量。 */
   setBackupDeps({
     APP_VER, LS_DATA, LS_SYNC, LS_ST, LS_NOTIFY, LS_MANUAL, LS_UPD,
     toast: (m, ms) => toast(m, ms), today: () => today(), esc: (v) => esc(v),
@@ -4221,17 +4223,13 @@ Object.assign(window, {
     renderHome: () => renderHome(), renderTrade: () => renderTrade(),
     renderProd: () => renderProd(), renderSet: () => renderSet(),
     getLlmBridge: () => llmBridge(),
-    getSync: () => SYNC, getSyncSt: () => SYNC_ST,
-    setData: (v) => { DATA = v; }, setSync: (v) => { SYNC = v; }, setSyncSt: (v) => { SYNC_ST = v; },
   });
   /* B10-EXT-W4：本机抓取三模块的反向注入。_navDone 传对象引用（共享回话表）；
      DATA/MANUAL 用 getter/setter（会被重新赋值）；其余 app.js 函数与常量直接传引用。 */
   setShellDeps({ _navDone, stampOf: (ms) => stampOf(ms), renderSet: () => renderSet() });
   setAuthDeps({ stampOf: (ms) => stampOf(ms), triggerFetchExtra: (force) => nativeFetchAll(force) });
+  /* B10-EXT-W2：状态读写已改由 native-fetch.js 直接 import store.js，这里只注入函数与常量。 */
   setFetchDeps({
-    DATA: undefined, MANUAL: undefined,
-    getData: () => DATA, setData: (v) => { DATA = v; },
-    getMANUAL: () => MANUAL, setMANUAL: (v) => { MANUAL = v; },
     applyAssetHistory: (x) => applyAssetHistory(x), applyAssetValue: (x) => applyAssetValue(x),
     applyAutoDisc: (p, t) => applyAutoDisc(p, t), applyBench: (x) => applyBench(x),
     applyRegCode: (p, t) => applyRegCode(p, t), autoPush: () => autoPush(),
@@ -4244,7 +4242,7 @@ Object.assign(window, {
     LS_DATA, APP_VER, NAVSTATS_TMO_RE, DISC_GAP_LABEL,
   });
   installSheetPopstate();   /* 弹层返回手势：监听跟着机制一起装，越早越好（B9-T1） */
-  configureMonthlyView({ getData: () => DATA, getUI: () => UI, svgChart });   /* B9-T3：渲染层上下文注入 */
+  configureMonthlyView({ getUI: () => UI, svgChart });   /* B9-T3：渲染层上下文注入（DATA 已走 store） */
   loadLocal();
   applyCalendarConfig();   /* 先合并云端日历（settings.tradeCal），再渲染任何日期 */
   loadNotify();
