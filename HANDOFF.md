@@ -307,3 +307,16 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
 - **纯网页改动**：不动 Java 桥、不新增 `window.__` 方法 → 桥契约零变化，**无需重新出包**（v48 起页面走本机镜像自动换版）。
 - **终验矩阵**：web `npm run check` 560/560 + tsc 0 error + version/syntax/imports/calendar 全绿；import 闭包 42 模块全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v160；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（真实 459 索引合成、筛选排序、两档渲染无 undefined、7 入口桥接、SHELL 齐）全过。
 - **本地提交，未推送**。v160。
+
+### 8.9 v161 · 手动更新页面（设置 → 数据同步 → App 更新区）
+
+- **起因**：v48 起的自动镜像是「启动/切前台后台核对 → 下次启动生效」，慢一拍；用户反馈线上已发 v160 但 App 仍显示旧版，需要主动触发。
+- **功能**：App 更新区加「手动更新页面」按钮（只拉线上整套网页镜像，几百 KB、当次 reload 即生效，不重装 APK、不动台账数据），带逐份进度条（done/total + 百分比），成功自动 reload、失败保留旧版并显示重试。与上方「检查更新/下载并安装 APK」（40MB + 系统安装）分两行，语义分开。
+- **跨端（改 Java → 必须出包）**：
+  - `RemoteAssets.syncNow(SyncCb)`：把 `refresh` 的下载核心抽成唯一实现 `syncCore(cb)`，`syncNow` 绕过 5 分钟 PROBE 节流、用毫秒 nonce 绕 CDN、逐份回进度、切指针回结果；`refresh()` 静默复用同一核心（零分叉）。`SyncCb` 只收原始数字、不碰 WebView/json。
+  - `NavBridge.fetch` 加 `mode:"asset-sync"` 受控分派（与 monitor-/notify- 同口径：不进 Python、不占抓取池、不注凭据）；**零新增 `@JavascriptInterface`**（方法数 22 不变）；新增普通 setter `setRemoteAssets`（非桥方法）；`replyAsset`/`evalJs` 投递 `__assetDone`/`__assetProg`（id 已剥字母数字、msg 经 jsonEscape）。
+  - `MainActivity` 建 NavBridge 后注入 remote。
+  - `RemoteAssets.MIN_APP_VER` 64→161（新回调/新 mode 的按代护栏）。
+- **网页**：`js/domain/app-update.js` 加 `syncWebAssets` + `assetProgHandler`/`assetDoneHandler`（回话表 `_assetDone` 与抓取表分开）；`app.js` 加 `window.__assetProg`/`__assetDone` 物理锚点（G2 扫）+ `syncWebAssets` 挂桥接表。APP_VER / sw CACHE → v161，SHELL 不变（无新模块）。
+- **门禁**：web `npm run check` 560/560 + tsc 0 + import 闭包 42 模块；`verify-web.sh` rc=0（识别 v161、镜像下限 v161）；`check_bridge_guard.py` rc=0（22 方法契约未变、36 总桥方法 ours() 校验）；静态三端接线 + 运行时通道冒烟（进度 30%、成功 reload×1、失败不 reload + 重试按钮）全过。
+- **发版链**：v161 网页推 main → 手动触发 Pages 部署（线上 = v161）→ 私有仓 CI 出包（新壳带 asset-sync 桥 + 包内 v161）→ 用户装新包即可用按钮，用于日后网页单独更新时立即生效。

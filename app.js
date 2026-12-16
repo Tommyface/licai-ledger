@@ -69,6 +69,7 @@ import { svgChart } from "./js/ui/svg-chart.js";
 /* B10-T3：App 更新链路拆到 domain；回调适配行与 window 桥仍在本文件。 */
 import { checkApkUpdate, applyApkUpdate, renderUpdBox, maybeAutoUpdCheck, localApkVersion,
   nativeUpdateAvailable, openUnknownSources, updDoneHandler, updProgHandler,
+  assetProgHandler, assetDoneHandler, syncWebAssets,
   setUpdDeps, setUpdState } from "./js/domain/app-update.js";
 /* B10-T4：GitHub 请求代理拆到 core；_ghDone 回话表由仍留本文件的 ghSet() 共用。 */
 import { ghReq, ghAvailable, ghDoneHandler, _ghDone, setGhDeps } from "./js/core/gh-proxy.js";
@@ -134,7 +135,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v160";
+const APP_VER = "v161";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -2906,6 +2907,9 @@ const LS_UPD = "licai.upd";
 window.__updDone = updDoneHandler;
 /* 下载进度：Java 边写文件边回调（不写 id —— 进度只影响显示，不该和结果抢队列） */
 window.__updProg = updProgHandler;
+/* v161：手动更新页面的进度/结果回调（Java 侧 NavBridge asset-sync 分派会调；G2 要求闭包内有物理锚点） */
+window.__assetProg = assetProgHandler;
+window.__assetDone = assetDoneHandler;
 
 /* ============================================================
    提醒：新净值通知 + 抓取异常告警
@@ -3185,7 +3189,7 @@ function clearAll() {
    ⚠️ 新增内联 handler 时必须同步加进这个清单 ——
    tests/handlers.test.mjs 会扫描 index.html / app.js 里的内联调用做双向校验。 */
 Object.assign(window, {
-  addNav, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll,
+  addNav, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll, syncWebAssets,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
   exportFullBackup, go, importFullBackup, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,

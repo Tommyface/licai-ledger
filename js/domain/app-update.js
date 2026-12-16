@@ -8,6 +8,9 @@
    handler 本体在这里。LS_UPD 常量也留在 app.js（备份簇读它）；本模块自持同一键值供 saveUpd 用。 */
 import { $, esc, toast } from "../core/util.js";
 import { readRelease, updateVerdict } from "./update.js";
+/* v161：手动更新页面走 NativeNav.fetch 的唯一出口（复用桥，不新增 @JavascriptInterface）。
+   native-shell 不反向依赖本模块，直接 import 不成环。 */
+import { nativeFetchAvailable } from "../core/native-shell.js";
 /* B10-EXT-W2：SYNC 状态本体在 store.js，getSync 改为读 live binding（保留包装名，调用点零改动）。 */
 import * as store from "../core/store.js";
 const getSync = () => store.SYNC;
@@ -57,6 +60,64 @@ export function updProgHandler(loaded, total) {
   const box = $("updBox"); if (!box) return;
   const pctTxt = total ? Math.min(100, Math.round(loaded / total * 100)) + "%" : "已下 " + Math.round(loaded / 1048576 * 10) / 10 + " MB";
   box.innerHTML = `<div class="note b">正在下载更新包… <b>${esc(pctTxt)}</b><br><span class="muted">下载完会自动弹出系统安装页。</span></div>`;
+}
+
+/* ============================================================
+   v161：手动更新页面（不重装 APK，只把线上网页镜像拉下来并立即.reload）
+   ------------------------------------------------------------
+   自动镜像是「启动/切前台后台核对 → 下次启动生效」，慢一拍。用户主动点「手动更新页面」
+   时走这条：Java 侧强制同步整套页面资源（绕开 5 分钟节流），逐份回进度，切完指针回结果，
+   网页这边收到成功就 location.reload() 让新版本当次生效。只碰网页镜像，不动 APK、不动台账数据。
+   回调名 __assetProg / __assetDone 与抓取回话表 __navDone 分开，避免串台。
+   ============================================================ */
+/** @type {Record<string,(r:any)=>void>} */
+const _assetDone = {};
+let _assetBusy = false;
+/* 进度：Java 边下边回 (done,total)，只更新进度条，不碰结果队列也不写 localStorage */
+export function assetProgHandler(done, total) {
+  const bar = $("assetProg"); if (!bar) return;
+  const pct = total ? Math.min(100, Math.round(done / total * 100)) : 0;
+  bar.innerHTML = `<div class="note b">正在下载页面资源… <b>${pct}%</b>（${done}/${total} 份）
+    <div style="height:6px;background:var(--line,#e5e5e5);border-radius:3px;margin-top:7px;overflow:hidden">
+      <div style="height:100%;width:${pct}%;background:var(--pri,#c0392b);transition:width .2s"></div></div></div>`;
+}
+export function assetDoneHandler(id, res) {
+  const f = _assetDone[id]; if (!f) return;
+  delete _assetDone[id]; f(res);
+}
+/* 走 NativeNav.fetch 的 mode:"asset-sync" 分派 —— 不新增桥方法，桥守卫钉死 NativeNav=10 */
+function assetBridge(id) {
+  return new Promise(resolve => {
+    if (!nativeFetchAvailable()) return resolve({ ok: false, msg: "手动更新页面只在 Android App 内可用" });
+    let settled = false;
+    const finish = r => { if (settled) return; settled = true; delete _assetDone[id]; resolve(r || { ok: false }); };
+    const timer = setTimeout(() => finish({ ok: false, msg: "更新超时，请重试" }), 180000);
+    _assetDone[id] = r => { clearTimeout(timer); finish(r); };
+    try { window.NativeNav.fetch(id, JSON.stringify({ mode: "asset-sync" })); }
+    catch (e) { clearTimeout(timer); finish({ ok: false, msg: String(e) }); }
+  });
+}
+export async function syncWebAssets() {
+  if (_assetBusy) { toast("正在更新页面，请稍候", 3200); return; }
+  const box = $("updBox");
+  if (!nativeFetchAvailable()) { toast("手动更新页面只在 Android App 内可用", 4200); return; }
+  _assetBusy = true;
+  if (box) box.innerHTML = `<div class="note b">正在连接线上页面…<div id="assetProg" style="margin-top:8px"></div></div>`;
+  const id = "as" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const r = await assetBridge(id);
+  _assetBusy = false;
+  if (r && r.ok) {
+    const v = Number(r.ver) || 0;
+    if (box) box.innerHTML = `<div class="note g">${esc(r.msg || "页面已更新")}${v ? "（v" + v + "）" : ""}，正在重新加载…</div>`;
+    toast((r.msg || "页面已更新") + "，正在重新加载", 2600);
+    setTimeout(() => { try { location.reload(); } catch (e) { } }, 700);
+  } else {
+    const msg = String((r && r.msg) || "未知错误");
+    if (box) box.innerHTML = `<div class="note r">页面更新失败：${esc(msg.slice(0, 160))}<br>
+      <span class="muted">当前仍在使用旧版页面，不影响正常使用；可稍后重试。台账数据没有变动。</span></div>
+      <div class="row-btn" style="margin-top:10px"><button class="btn gh" style="flex:1" onclick="syncWebAssets()">重试手动更新</button></div>`;
+    toast("页面更新失败：" + msg.slice(0, 80), 5200);
+  }
 }
 function updBridge(method, args, label, ms) {
   return new Promise(resolve => {
@@ -166,11 +227,19 @@ export function renderUpdBox(msg) {
   const when = UPD.at ? `<div class="muted" style="margin-top:6px;font-size:12px">上次检查：${esc(stampOf(UPD.at))}</div>` : "";
   const perm = (st === "new" && !nativeCanInstall())
     ? `<div class="note r" style="margin-top:8px">系统还没允许本应用安装未知应用。<button class="btn gh" style="margin-top:6px;width:100%" onclick="openUnknownSources()">去系统设置开启</button></div>` : "";
+  /* v161：手动更新页面（只拉线上网页镜像、立即生效，不重装 APK）。与上面的 APK 更新
+     分开一行：APK 更新要下载 40MB + 系统安装，页面更新只有几百 KB 且当次刷新即生效。 */
+  const pageUpd = nativeUpdateAvailable() ? `<div class="field" style="margin-top:12px">
+      <label>页面资源（不用重装 App）</label>
+      <div class="muted" style="font-size:12px;margin-bottom:8px">线上页面有更新时，点一下立即下载并刷新生效；台账数据不受影响。</div>
+      <div id="assetProg"></div>
+      <button class="btn gh" style="width:100%;margin-top:6px" onclick="syncWebAssets()">手动更新页面</button>
+    </div>` : "";
   box.innerHTML = `${line}${when}${perm}
     <div class="row-btn" style="margin-top:10px">
       <button class="btn gh" style="flex:1" onclick="checkApkUpdate(true)">检查更新</button>
       ${(st === "new" || UPD.canInstall) ? `<button class="btn pri" style="flex:1" onclick="applyApkUpdate()">下载并安装${UPD.version ? " " + esc(UPD.version) : ""}</button>` : ""}
-    </div>`;
+    </div>${pageUpd}`;
 }
 /* 静默自动检查：每台设备 12 小时最多一次，且只在 App 内。
    为什么不每次打开都查：包地址在私有仓，一次检查 = 一次带 Token 的 API 调用，
