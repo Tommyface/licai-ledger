@@ -20,7 +20,8 @@
  * 对应条目见 /workspace/项目代码结构审查与改进建议.md 的 W-2。
  */
 
-/** @typedef {{products:any[], trades:any[], settings:any}} DataShape */
+/** @typedef {{products:any[], trades:any[], settings:any, tomb?:any}} DataShape
+ *  tomb：删除墓碑表，运行时由 migrate-core.js 的 tombstones() 惰性初始化，故为可选字段。 */
 
 /** @type {DataShape} */
 export let DATA = { products: [], trades: [], settings: { hideAmount: false } };

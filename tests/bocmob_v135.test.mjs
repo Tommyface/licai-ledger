@@ -11,6 +11,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseProductInput, rowAddable, BOC_H5_RE } from "../js/core/paste.js";
 import { monitorRows, validateBankRows, bocStatusText } from "../js/core/quota.js";
+/* P1-W1 第二刀：MERGE_FIELDS 常量随迁移块搬到 migrate-core.js，断言数据源随归属切换。 */
+import { sourceOf } from "./support/web-source.mjs";
 
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
@@ -119,8 +121,9 @@ test("app.js：bocPid 落库/表单/查重三处接线", () => {
   assert.ok(app.includes('patch.bocPid'), "saveProduct 要收集 bocPid");
 });
 
-test("app.js：bocPid 进 MERGE_FIELDS（双记录合并时渠道码参与人工确认）", () => {
-  const m = app.match(/const MERGE_FIELDS = \[([^\]]+)\]/);
+test("migrate-core.js：bocPid 进 MERGE_FIELDS（双记录合并时渠道码参与人工确认）", () => {
+  /* P1-W1 第二刀：数据源从 app.js 切到 migrate-core.js，匹配式不变。 */
+  const m = sourceOf("migrate-core").match(/const MERGE_FIELDS = \[([^\]]+)\]/);
   assert.ok(m, "MERGE_FIELDS 定义存在");
   assert.ok(m[1].includes('"bocPid"'), "bocPid 应在合并字段集里");
 });

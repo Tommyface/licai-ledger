@@ -29,6 +29,8 @@ import { mergeForPush } from "../js/domain/sync.js";
 const APP = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const CAL = readFileSync(new URL("../js/domain/calendar.js", import.meta.url), "utf8");
 const POS = readFileSync(new URL("../js/domain/position.js", import.meta.url), "utf8");
+/* P1-W1 第二刀：absorbProduct() 迁到 migrate-core.js，合并判据断言读该文件。 */
+const MIG = readFileSync(new URL("../js/domain/migrate-core.js", import.meta.url), "utf8");
 const HTML = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const SW = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 const PKG = readFileSync(new URL("../package.json", import.meta.url), "utf8");
@@ -276,7 +278,7 @@ test("v133 产品表单：三字段 + 预览 + 落库；表单确认日偏移可
   assert.match(APP, /else target\.buyRule = \{\}/,
     "回退默认写空对象，才能盖掉云端旧规则");
   assert.match(APP, /\[0, 1, 2, 3\]\.map\(n =>/, "确认日偏移可选 0（净值日当日确认）");
-  assert.match(APP, /if \(!hasBuyRule\(keep\) && hasBuyRule\(drop\)\) keep\.buyRule = drop\.buyRule/,
+  assert.match(MIG, /if \(!hasBuyRule\(keep\) && hasBuyRule\(drop\)\) keep\.buyRule = drop\.buyRule/,
     "重复产品合并时按「是否真配了规则」判定，别让 {} 挡住真规则");
 });
 

@@ -37,6 +37,8 @@ const FILES = {
   store: "js/core/store.js",
   /* P1-W1：收益计算核心（T+1 份额/持仓/区间收益） */
   "portfolio-core": "js/domain/portfolio-core.js",
+  /* P1-W1 第二刀：删除墓碑 + 数据迁移与去重 */
+  "migrate-core": "js/domain/migrate-core.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -99,6 +101,11 @@ const FN_OWNER = {
   navStaleInfo: "portfolio-core", dayDisclosed: "portfolio-core", position: "portfolio-core",
   portfolio: "portfolio-core", periodProfit: "portfolio-core", dayProfit: "portfolio-core",
   monthProfit: "portfolio-core", marketOn: "portfolio-core", annualize: "portfolio-core",
+  /* P1-W1 第二刀：墓碑+迁移整块；MERGE_FIELDS 常量断言也改读这个模块。 */
+  tombstones: "migrate-core", tombAdd: "migrate-core", tombPurge: "migrate-core",
+  applyTombs: "migrate-core", navCount: "migrate-core", hasTrade: "migrate-core",
+  mergeRank: "migrate-core", isSameProduct: "migrate-core", absorbProduct: "migrate-core",
+  migrateData: "migrate-core", notifyMigrate: "migrate-core",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));

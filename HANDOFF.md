@@ -242,3 +242,17 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
 | 运行时冒烟 | ✅ POS_VER live binding 真源同步、position/portfolio 读 store 正常、bump 后缓存正确失效 |
 
 - **本地提交，未推送**。后续 P1 增量（下一块候选：数据迁移与去重 / GitHub 同步）可沿用本刀模式。
+
+### 8.4 第二刀：墓碑 + 数据迁移与去重（v156，本地提交）
+
+- **改动**：新增 `js/domain/migrate-core.js`，把 app.js 两个相邻分区「删除墓碑」+「数据迁移与去重」（强耦合：迁移第一步就是墓碑清理）作为一个内聚整体整块迁出，共 11 个函数 + `TOMB_DAYS`/`MERGE_FIELDS`/`MIGRATE_PREFER_PRECISE_NAV` 三个常量。app.js 顶部 import 回来，全部调用点零改动；app.js 再减 146 行。
+- **依赖处理**：
+  - `DATA` 从 store.js import live binding（tombstones/hasTrade/absorbProduct/migrateData 读）。
+  - `saveLocal()` 与 `UI.migrateLog` 是 app.js 私有的函数与状态，按 W2 既有 `setXxxDeps` 模式反向注入：新模块导出 `setMigrateDeps({ saveLocal, getUI })`，app.js 在 init 注入区调用（**必须早于 init 里的 `migrateData()`**，否则首次迁移的 saveLocal 不生效——已按要求放置并冒烟验证）。新模块给默认空实现兜底，import 未注入时不抛错。
+  - 逐字等价：11 个函数里 9 个与原文逐字一致，仅 `migrateData` 的 `saveLocal()`→`_saveLocal()`、`UI.migrateLog`→`_getUI().migrateLog` 两处为注入适配（语义不变），已用脚本逐函数比对确认。
+- **W3 测试解耦**（数据源适配、断言式不变）：
+  - `web-source.mjs` 登记 `migrate-core` 归属 + 11 函数 FN_OWNER。
+  - `bocmob_v135.test.mjs`、`handlers.test.mjs` 的 `MERGE_FIELDS` 断言、`buyrule_v133.test.mjs` 的 `absorbProduct` 合并判据断言，数据源分别从 `app` 改为 `sourceOf("migrate-core")`/`read(migrate-core.js)`，匹配式与文案不变。
+  - `store.js` 的 `DataShape` typedef 补可选字段 `tomb?`（运行时由 `tombstones()` 惰性初始化，之前无 js 模块访问该字段故未暴露；仅类型标注，不改运行时）。
+- **终验矩阵**：web `npm run check` 544/544 + tsc 0 error + 5 段脚本全绿；import 闭包 37 模块（+migrate-core）全在 SHELL；`verify-web.sh` rc=0 识别 v156；`check_bridge_guard.py` rc=0；运行时冒烟（注入生效、tombAdd/tombstones 读写、shareCode 搬迁、MERGE_FIELDS 完整）全过。
+- **本地提交，未推送**。剩余 P1 候选：GitHub 同步（2875–3033，Token/网络敏感、牵连 `window.__ghDone` 桥契约，需谨慎）、底层配置与申赎规则（耦合 UI 较重）、监控（729 行最大块）。

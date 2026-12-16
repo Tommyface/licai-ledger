@@ -307,7 +307,8 @@ test("v94：基准三件在 llm.js 的快照白名单里（F13 UI 已下线，ap
 });
 
 test("v94：benchRule 进了同步字段表，benchSrc 随规则5整键同步", () => {
-  assert.ok(app.includes('"benchmark", "benchRule", "lastNavSync"]'),
+  /* P1-W1 第二刀：MERGE_FIELDS 随迁移块搬到 migrate-core.js，数据源随归属切换。 */
+  assert.ok(read("js/domain/migrate-core.js").includes('"benchmark", "benchRule", "lastNavSync"]'),
     "MERGE_FIELDS 少了 benchRule —— 云端补的确认规则到不了另一台设备");
 });
 
