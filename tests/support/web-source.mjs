@@ -45,6 +45,8 @@ const FILES = {
   "gh-sync": "js/domain/gh-sync.js",
   /* P1-W1 第五刀：v128 正式监控（微众匿名货架 + 我的产品池） */
   "monitor": "js/domain/monitor.js",
+  /* 货架排行（P0）：数据合成与筛选/排序纯函数 */
+  "shelf-rank": "js/domain/shelf-rank.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -130,6 +132,10 @@ const FN_OWNER = {
   putBankRows: "monitor", monitorRefresh: "monitor", monitorStart: "monitor", monitorStop: "monitor",
   monitorPoolHtml: "monitor", monitorStatusHtml: "monitor", monitorLogHtml: "monitor",
   renderMonitorMain: "monitor", renderMonitor: "monitor",
+  /* 货架排行整簇（P0 纯函数） */
+  saleText: "shelf-rank", quotaText: "shelf-rank", shelfCls: "shelf-rank",
+  periodBucket: "shelf-rank", shelfRows: "shelf-rank", shelfClassChips: "shelf-rank",
+  shelfPeriodChips: "shelf-rank", shelfFilter: "shelf-rank", shelfSort: "shelf-rank",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));
