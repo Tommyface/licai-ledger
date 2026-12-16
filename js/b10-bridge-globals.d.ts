@@ -4,4 +4,8 @@
 interface Window {
   NativeUpdate?: any;
   NativeNav?: any;
+  /* B10-EXT-W1：LLM 三个 Java 回调（LlmBridge 拼出的 JS，模块顶层挂载） */
+  __llmChunk?: any;
+  __llmDone?: any;
+  __llmCfg?: any;
 }

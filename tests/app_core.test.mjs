@@ -293,6 +293,15 @@ test("ORG_ALIAS：前端这张表必须与云端逐字同序", async () => {
    而漏遮只在 hideAmount=true 时看得见，人肉回归基本抓不住。
    口径：金额文本一律 shown()，涨跌色一律 tone()，两个 helper 是唯一出口。 */
 const APP_SRC = sourceOf("app");
+/* B10-EXT-W1：T3/LLM 簇已迁往 js/domain/llm-ui.js。所有原本按
+   "T3 · 模型接入" → "/* 粘贴内容 → 产品键" 在 app.js 上切片的断言，
+   改读模块全文；切片终点换成模块尾的 END-OF-T3-CLUSTER 哨兵。断言文本一字不改。 */
+const T3_SRC = readFileSync(new URL("../js/domain/llm-ui.js", import.meta.url), "utf8");
+const t3Block = () => {
+  const i = T3_SRC.indexOf("T3 · 模型接入"), j = T3_SRC.indexOf("/* END-OF-T3-CLUSTER");
+  assert.ok(i > 0 && j > i, "T3 模块切片失败：标记变了");
+  return T3_SRC.slice(i, j);
+};
 /* B9：隐藏金额是全局扫描，渲染层搬到 js/ui 后扫描面要跟着扩过去。
    fnBody/shownSpans 由适配层统一提供：前者按归属表读文件，后者算法逐字不变。 */
 const WEB_SRC = webUiSource();
@@ -1263,14 +1272,12 @@ test("npm test 与 CI 测试入口是单一来源：通配 tests/*.test.mjs", ()
    而那一侧的比对在 scripts/verify-web.sh。这里先把「页面不许超出清单」钉住，
    否则清单会从 JS 这边悄悄长大。 */
 test("T3 桥面：页面只调清单里的方法，三个回传全局函数都在", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const src = T3_SRC;
   const mod = readFileSync(new URL("../js/domain/llm.js", import.meta.url), "utf8");
   const mm = mod.match(/LLM_BRIDGE_METHODS = \[([^\]]*)\]/);
   assert.ok(mm, "llm.js 里找不到桥面清单");
   const manifest = mm[1].split(",").map(s => s.trim().replace(/^"|"$/g, "")).filter(Boolean);
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
-  assert.ok(i > 0 && j > i, "T3 代码块的位置变了，切片失败");
-  const block = src.slice(i, j);
+  const block = t3Block();
   const used = new Set();
   for (const m of block.matchAll(/\bb\.([A-Za-z][A-Za-z0-9_]*)\s*\(/g)) used.add(m[1]);
   assert.ok(used.size >= 4, "只抓到 " + used.size + " 个桥方法调用（F13 UI 下线后只剩配置/取消桩），切片可能切错了");
@@ -1281,15 +1288,13 @@ test("T3 桥面：页面只调清单里的方法，三个回传全局函数都�
 });
 
 test("T3 铁律 #6：密钥与端点不落 localStorage，那一节只在 App 里出现", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const src = T3_SRC;
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   /* 扫整份 app.js 会被既有功能误伤：秒讯那几个 licai.aixhub* 存的是邮箱和到期快照，
      v78 起值本身在原生加密区，跟模型接入无关。
      所以按 T3 那一节的切片来扫——那一节不许有真的存储调用（注释里写「不进 localStorage」
      是说明文字，不算，因此正则必须带调用括号）。 */
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
-  assert.ok(i > 0 && j > i, "T3 代码块的位置变了，切片失败");
-  const block = src.slice(i, j);
+  const block = t3Block();
   const bad = block.match(/\b(?:lsSet|lsGet|lsDel)\s*\(|localStorage\s*\.\s*(?:setItem|getItem|removeItem|clear)\s*\(/g) || [];
   assert.deepEqual(bad, [], "模型接入这一节有存储调用：" + bad.join(" | "));
   /* 再看整份文件：任何带 llm / apiKey 字样的 localStorage 键名都不许存在。 */
@@ -1302,16 +1307,15 @@ test("T3 铁律 #6：密钥与端点不落 localStorage，那一节只在 App �
    提示写着「等满 120 秒」，代码却是 +15000 秒的缓冲，那句话就是假话。 */
 /* T3 切片helper：F13 UI 下线后仍有多条契约钉子要读这一段，保留为公共入口。 */
 function t3Slice() {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
+  const src = T3_SRC;
+  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* END-OF-T3-CLUSTER");
   assert.ok(i > 0 && j > i, "T3 代码块的位置变了，切片失败");
   return { src, block: src.slice(i, j) };
 }
 
 test("T3 配置交出去的是那份清单；原生回的话有地方显示", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const i = src.indexOf("T3 · 模型接入"), j = src.indexOf("/* 粘贴内容 → 产品键");
-  const block = src.slice(i, j);
+  const src = T3_SRC;
+  const block = t3Block();
   /* v67 起清单是「三样起步 + 新壳再加一个 apiStyle」。这里钉的是**能写哪些键**这份清单本身：
      清单变了而测试没跟着变，verify-web.sh 与原生 setConfig 的白名单就会各说各话。 */
   assert.match(block, /const cfgOut = \{ *baseUrl, *model, *search *\};/,
@@ -1449,14 +1453,14 @@ test("v67 协议值只认那两个，认不出的回 responses 而不是原样�
 });
 
 test("v124 横幅只认 llmParse 的 grounding；检索关着不显示，判据函数不许自己造", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const src = T3_SRC;
   const fn = src.slice(src.indexOf("function groundBannerHtml"), src.indexOf("function llmSaveCfg()"));
   assert.ok(fn.includes("function groundBannerHtml"), "groundBannerHtml 不在了：横幅判据散落或被删");
   assert.match(fn, /search === false.{0,6}return ""/, "检索关着还挂横幅是噪音：研判按契约不联网");
   assert.match(fn, /xfBannerHtml\(/, "横幅没有走 websearch.js 的统一渲染：同一形状两处各写一遍");
   assert.match(fn, /XF_UNGROUNDED/, "未联网那句定语不在了：假成功必须写明不可作事实依据");
   /* llmSetSearch 检索开关 UI 已随 B7 下线；整份覆盖的口径改由 llmSaveCfg 的 cfgOut 承接。 */
-  const t3 = src.slice(src.indexOf("T3 · 模型接入"), src.indexOf("/* 粘贴内容 → 产品键"));
+  const t3 = t3Block();
   assert.match(t3, /cfgOut\.readMs = r;/, "配置桩没带 readMs：检索开关的配置口径丢了");
 });
 
@@ -1617,11 +1621,12 @@ test("v115：取消按钮之外不许调 cancel", () => {
   const hits = [];
   const re = /\.cancel\s*\(/g;
   let m;
-  while ((m = re.exec(APP_SRC))) hits.push(m.index);
+  while ((m = re.exec(T3_SRC))) hits.push(m.index);
   assert.equal(hits.length, 1, "cancel 调用点应恰好 1 处（追问），实际 " + hits.length);
-  const i = APP_SRC.indexOf("function llmCancel(");
-  const j = APP_SRC.indexOf("\nfunction ", i + 10);
-  for (const h of hits) assert.ok(h > i && h < (j < 0 ? APP_SRC.length : j),
+  const ictx = T3_SRC;
+  const i = ictx.indexOf("function llmCancel(");
+  const j = ictx.indexOf("\nfunction ", i + 10);
+  for (const h of hits) assert.ok(h > i && h < (j < 0 ? ictx.length : j),
     "有 cancel 调用落在了取消按钮之外的位置");
 });
 
