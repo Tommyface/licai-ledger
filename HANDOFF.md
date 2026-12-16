@@ -1,4 +1,4 @@
-# 接手说明（licai-ledger v142 + licai-data，2026-12-15 核查）
+# 接手说明（licai-ledger v152 + licai-data，2026-12-16 核查）
 
 > 接手时的第一手现状记录：仓库在哪、怎么跑、哪些地方有问题、下一步做什么。
 > 不重复代码里的注释——app.js / navsources 的注释写得非常细，以它们为准。
@@ -8,7 +8,7 @@
 | 仓库 | 可见性 | 作用 | 状态 |
 |---|---|---|---|
 | [Tommyface/licai-data](https://github.com/Tommyface/licai-data) | **私有** | 数据 + 云端抓取 + APK：`licai-data.json`（台账）、`market.json` / `product-rules.json` / `official-rules.json` / `news.json` / `navseen.json`、`navsources/`（Python 抓取器）、`android/`（WebView 壳 + 内置 CPython）、`schema/`、`tests/`（46 个 py 测试）、GitHub Actions | ✅ 已克隆到 `/workspace/licai-data`（默认分支 main，最新提交 `c4f9d7a` 2026-12-15） |
-| [Tommyface/licai-ledger](https://github.com/Tommyface/licai-ledger) | 公开 | 前端 PWA：纯静态、无构建、无依赖，`index.html + app.js + js/ + sw.js`；GitHub Pages 部署（`pages-deploy.yml` 仅手动触发） | ✅ `/workspace/licai-ledger`（v142，见下） |
+| [Tommyface/licai-ledger](https://github.com/Tommyface/licai-ledger) | 公开 | 前端 PWA：纯静态、无构建、无依赖，`index.html + app.js + js/ + sw.js`；GitHub Pages 部署（`pages-deploy.yml` 仅手动触发） | ✅ `/workspace/licai-ledger`（v152，见下） |
 
 分工：`licai-ledger` 是「壳」与「算钱的地方」；`licai-data` 是「数据与抓取」。两边通过 GitHub contents API 读私有仓文件；网页端没有 token 时这些通道不可用（设计如此）。
 
@@ -36,12 +36,13 @@ docs/                 upstream-sources.csv（30 家上游实测清单）、env-p
 ### 1.2 关键约定
 
 公开仓（注释与测试里钉死的）：
-- `APP_VER`（app.js）与 `sw.js` 的 `CACHE` 必须一起 +1；新增 `js/` 模块必须加进 `sw.js` 的 `SHELL`（否则离线整页空白）。`check-version.sh` 会走 import 闭包。
-- 版本号真相只在上述两处，测试里不许硬编码版本断言（`tests/v141.test.mjs` 会扫）。
+- `APP_VER`（app.js）与 `sw.js` 的 `CACHE` 必须一起 +1；新增 `js/` 模块必须加进 `sw.js` 的 `SHELL`（否则离线整页空白）。`check-version.sh` 会走 import 闭包（v152 时闭包 28 个 JS、SHELL 33 项，其中 28 个 `.js`）。
+- 版本号真相只在上述两处，测试里不许硬编码版本断言（`tests/v141.test.mjs` 会扫）。B10 阶段二 T1 一次性 v151→v152，T2–T5 沿用。
 - 金额只在本地算；`market.json` / `news.json` 等是私有仓每日生成、只读。
 - 收蛋估算 `markettable.js` 是纯展示推算，绝不进 `LIVE/MARKET/aiText`、不进任何模型装配链路。
 - Token 不进 `localStorage`、不回显 DOM：App 内走 Java 加密区（`NativeNav.gh` 代理），网页版只在内存 `SYNC_MEM_TOKEN`。
-- GitHub 请求唯一出口是 `app.js` 的 `ghReq()`；错误文案 `HTTP ${status} ${body 前 120 字}` 被下游 409/422/404 判定依赖，不能改。
+- GitHub 请求唯一出口是 `js/core/gh-proxy.js` 的 `ghReq()`（B10-T4 从 app.js 拆出，不再在 app.js）；错误文案 `HTTP ${status} ${body 前 120 字}` 被下游 409/422/404 判定依赖，不能改。
+- **回调适配层固定留在 app.js**：`window.__ghDone = ghDoneHandler`、`window.__updDone = updDoneHandler`、`window.__updProg = updProgHandler` 三行不许搬进模块——私有仓 `verify-web.sh` 的 G2 按 `window.__xxx =` 找物理锚点；handler 本体可 import，赋值行必须在 app.js。其余 `window.__xxx` 回调一个字不动。
 
 私有仓：
 - 抓取器只有一份（本仓 `navsources/`）；公开仓不许出现第二份（CI 的 `check_no_second_copy.py` 反向断言）。
@@ -52,15 +53,18 @@ docs/                 upstream-sources.csv（30 家上游实测清单）、env-p
 ## 2. licai-ledger 结构
 
 ```
-app.js            9,083 行 —— 全部 UI 渲染、弹层、同步、本机抓取调度（单文件，按分区注释组织）
-index.html        1,152 行 —— 页面壳 + 内联样式
-sw.js               100 行 —— Service Worker，预缓存 SHELL 清单（35 个模块）
-js/core/          无状态工具：util / orgs / paste / disc / quota / webank(+shelf) / market / livebond
-                  markettable / macro / news / anysearch / navstats / loader / websearch
-js/domain/        算钱与业务规则：nav / position / calendar / tomb / sync / monthly / analysis / advice
-                  switchadv / llm / brief / report / trend / board / ocr / update / pubcal
-tests/            44 个 *.test.mjs，1,100+ 用例，node --test，纯逻辑
-scripts/          check-version.sh / check-syntax.sh / check-calendar.mjs / check-market.mjs / check-shelf-freshness.mjs
+app.js            5,541 行 —— UI 渲染、弹层、同步调度 + 三行原生回调适配层（按分区注释组织）
+index.html        1,099 行 —— 页面壳 + 内联样式
+sw.js                94 行 —— Service Worker，预缓存 SHELL 33 项（其中 28 个 .js）
+js/core/          util / orgs / paste / disc / quota / webank(+shelf) / websearch / navstats
+                  gh-proxy.js（B10-T4：GitHub 请求代理，反向注入 getToken 等）
+js/domain/        nav / position / calendar / tomb / sync / syncstatus / monthly / board / ocr / update / llm / backup-crypto
+                  yield-calc.js（B10-T1：收益计算纯函数簇，5 个全导出）
+                  app-update.js（B10-T3：App 更新链路，反向注入 getGhReq 等）
+js/ui/            sheet.js / monthly-report.js / svg-chart.js（B10-T2：SVG 折线图）
+js/b10-bridge-globals.d.ts  window.NativeUpdate / NativeNav 类型声明（只补类型，无运行时代码）
+tests/            27 个 *.test.mjs，544 用例；support/web-source.mjs 统一函数归属表 + webSource() 闭包合并源
+scripts/          check-version.sh / check-syntax.sh / check-calendar.mjs / check-shelf-freshness.mjs
 data/             market.reference.json（**测试夹具**，不是线上数据；过期软提示属正常）
 .github/workflows/ ci.yml（push/PR 门禁）、pages-deploy.yml（仅手动触发）
 probe_v128.mjs    额度监控探测脚本（路径 /data/licai/licai-data.json 为设备路径）
@@ -115,3 +119,25 @@ python3 -m unittest discover -s tests -v      # 沙箱里会卡在 test_commit_d
 2. 继续 v141 遗留的 6 组 loader 迁移（纯工程、不改功能，改完 bump v143）。
 3. 需要更新微众货架时，按 `scripts/gen-webank-shelf.mjs` 的说明重新采集输入并重跑（会触发快照日期更新）。
 4. 若要做交接文档，可把 `android/README.md` + 本文件 + `docs/` 合并进 `licai-data/docs/`。
+
+## 6. B10 阶段二：四个核心模块拆分（v152，只本地提交未推送）
+
+> 本节是 v152 现状，前面的第 4/5 节是 v142 时代的历史记录，保留作考古用。改动前先读本节。
+
+| 任务 | 提交 | 模块 | export | 注入方式 |
+|---|---|---|---|---|
+| T1 | `22d9952` | `js/domain/yield-calc.js` | dateShift / annualNArr / navStats / sinceAnnual / lastNum | 无（纯函数；import util.js + nav.js） |
+| T2 | `c152f3f` | `js/ui/svg-chart.js` | svgChart | app.js import 后经 configureMonthlyView 注入（原注入点不变） |
+| T3 | `add25a0` | `js/domain/app-update.js` | checkApkUpdate / applyApkUpdate / renderUpdBox / maybeAutoUpdCheck / localApkVersion / nativeUpdateAvailable / openUnknownSources / updDoneHandler / updProgHandler / setUpdDeps / setUpdState | setUpdDeps 注入 getGhReq / syncCfgOk / getSync / stampOf / GH；备份恢复调 setUpdState |
+| T4 | `8f16f94` | `js/core/gh-proxy.js` | ghReq / ghAvailable / ghDoneHandler / _ghDone / setGhDeps | setGhDeps 注入 getToken / getSyncOwner / syncCfgOk / syncCfgHas / syncShellOld |
+| T5 | 本文件 | — | — | 全量门禁终验 + 本说明 |
+
+改动前先读这几条：
+
+- **app-update → gh-proxy 不走静态 import**：app-update 里 `getGhReq()` 是 app.js 注入的 getter。T3 时 ghReq 还在 app.js，T4 起换成 gh-proxy.js 的 import，`setUpdDeps({ getGhReq: () => ghReq, … })` 这一行跨两次提交不变，隐式环由此打断。
+- **`_ghDone` 从模块导出**：仍留 app.js 的 `ghSet()` 与模块内 `ghDoneHandler` / `ghBridge` 共用同一张回话表，没有第二份。
+- **UPD 状态写回**：`LS_UPD` 常量与 `put(LS_UPD, w.upd)` 留在 app.js（备份簇未动），模块内另有同键常量供 saveUpd 用；备份恢复时 app.js 调 `setUpdState(w.upd)` 同步模块状态，`backup.test.mjs` 的收集/写回断言不受影响。
+- **测试适配只换数据源**：`tests/support/web-source.mjs` 的 FN_OWNER 逐函数登记归属，`fnBody()` 自动读新文件；新增 `webSource()` 按 `check-version.sh` 同款规则展开 app.js import 闭包。app_core 的 A1 全文件扫描（`SYNC.token` / `let SYNC_MEM_TOKEN` / v80 件套 / `navStats(` 计数）与 handlers 的 need 集合都改读 `webSource()`；匹配式、`die()` 文案、window 桥双向校验与 6 项豁免一字未改。
+- **类型适配**：js/ 模块进 tsc、app.js 不进，故补 `js/b10-bridge-globals.d.ts`（window 桥属性）+ 少量 JSDoc 断言；纯类型，不改行为。svg-chart 的占位箭头函数补一个未使用参数以满足签名推断。
+
+终验（v152）：web 仓 check-version / check-syntax / check-calendar / tsc / npm test（544/544）/ shelf-health 全绿；私有仓 verify-web（28 个 JS 文件、G2 扫到三条 `window.__` 适配行）与 check_bridge_guard 全绿——证明 T0 迁移后拆走的 NativeNav / window.__ 契约仍被扫到。私有仓零源码改动；跑门禁一律带 `PYTHONDONTWRITEBYTECODE=1`。
