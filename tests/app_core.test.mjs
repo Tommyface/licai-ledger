@@ -22,7 +22,7 @@ import { sharesOn, hasAnyTrade, computePosition } from "../js/domain/position.js
 import { ocrNavLines } from "../js/domain/ocr.js";
 import { BOARD_COLS, BOARD_LEAN } from "../js/domain/board.js";
 /* B9：源码门禁统一走适配层，函数搬进 js/ui 后断言读的是新家，匹配式不变。 */
-import { sourceOf, fnBody, shownSpans, uiFiles, webUiSource, webSource, exists } from "./support/web-source.mjs";
+import { sourceOf, fnBody, shownSpans, uiFiles, webUiSource, webSource, w4Source, exists } from "./support/web-source.mjs";
 
 const today = fmtDate(new Date());
 const plusDays = n => fmtDate(new Date(Date.now() + n * 86400000));
@@ -292,7 +292,7 @@ test("ORG_ALIAS：前端这张表必须与云端逐字同序", async () => {
    隐藏金额是给用户当别人面打开 App 用的，漏遮一处就不是不好看而是事故；
    而漏遮只在 hideAmount=true 时看得见，人肉回归基本抓不住。
    口径：金额文本一律 shown()，涨跌色一律 tone()，两个 helper 是唯一出口。 */
-const APP_SRC = sourceOf("app");
+const APP_SRC = sourceOf("app") + "\n" + w4Source();
 /* B10-EXT-W1：T3/LLM 簇已迁往 js/domain/llm-ui.js。所有原本按
    "T3 · 模型接入" → "/* 粘贴内容 → 产品键" 在 app.js 上切片的断言，
    改读模块全文；切片终点换成模块尾的 END-OF-T3-CLUSTER 哨兵。断言文本一字不改。 */
@@ -841,10 +841,11 @@ test("网页版可见的文案里不许出现「去设置 → 秒讯登录」这
      （nativeFetchAll，判桥在调用方：triggerFetch 与 __nativeAutoFetch）。 */
   const APP_ONLY = ["nativeFetchAll"];
   const topFnAt = i => {
-    const a = APP_SRC.lastIndexOf("\nfunction ", i), b = APP_SRC.lastIndexOf("\nasync function ", i);
+    const a = Math.max(APP_SRC.lastIndexOf("\nfunction ", i), APP_SRC.lastIndexOf("\nexport function ", i));
+    const b = Math.max(APP_SRC.lastIndexOf("\nasync function ", i), APP_SRC.lastIndexOf("\nexport async function ", i));
     const s = Math.max(a, b);
     assert.ok(s >= 0, `偏移 ${i} 落在某个函数外面，没法判断它什么时候会被执行`);
-    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:async )?function /, "").trim();
+    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:export )?(?:async )?function /, "").trim();
   };
   const hits = [...APP_SRC.matchAll(/「设置 → 秒讯」/g)];
   assert.ok(hits.length >= 3, `只读到 ${hits.length} 处「设置 → 秒讯」：锚点文案被删了要同步改这条`);
@@ -857,7 +858,7 @@ test("网页版可见的文案里不许出现「去设置 → 秒讯登录」这
   /* App-only 那条路径的前提要一直成立：判桥的是调用方，不是它自己 */
   assert.ok(/if \(nativeFetchAvailable\(\)\) return nativeFetchAll\(true\)/.test(fnBody("triggerFetch")),
     "triggerFetch 不再先判桥就直接本机抓取了：网页版会走进 nativeFetchAll");
-  const auto = APP_SRC.slice(APP_SRC.indexOf("window.__nativeAutoFetch = function"));
+  const autoStart = Math.max(APP_SRC.indexOf("window.__nativeAutoFetch = function"), APP_SRC.indexOf("window.__nativeAutoFetch =")); const auto = APP_SRC.slice(autoStart);
   assert.ok(/if \(!nativeFetchAvailable\(\)\) return;/.test(auto.slice(0, 400)),
     "__nativeAutoFetch 少了那句「没桥直接返回」");
 });
@@ -995,9 +996,10 @@ test("秒讯：会员到期不再本地跳过，抓不到才提示；也不再�
     "页面又把 AIX_LS.token 当字段用了：v78 起这个键位不存在");
   /* 到期状态只在界面上说（提示文案、卡片配色），不再替用户决定抓不抓 */
   const topFnAt2 = i => {
-    const s = Math.max(APP_SRC.lastIndexOf("\nfunction ", i), APP_SRC.lastIndexOf("\nasync function ", i));
+    const s = Math.max(APP_SRC.lastIndexOf("\nfunction ", i), APP_SRC.lastIndexOf("\nexport function ", i),
+      APP_SRC.lastIndexOf("\nasync function ", i), APP_SRC.lastIndexOf("\nexport async function ", i));
     assert.ok(s >= 0, `偏移 ${i} 落在函数外面`);
-    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:async )?function /, "").trim();
+    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:export )?(?:async )?function /, "").trim();
   };
   const strays = [...APP_SRC.matchAll(/li\.expired/g)].map(m => topFnAt2(m.index));
   assert.ok(strays.length >= 4, `只读到 ${strays.length} 处到期判断，锚点变了要同步改这条`);
@@ -1196,10 +1198,11 @@ test("放宽只用于显示与文案，不许用于真调用：登录 / 抓取 /
      它一旦去 gate 真实调用，网页版就会走进一条必然被 CORS 拦死的路（v59 那条教训）。
      所以两头都钉死：允许出现的函数名单 + 每一处都必须待在「文案」那个位置上。 */
   const topFnAt3 = i => {
-    const a = APP_SRC.lastIndexOf("\nfunction ", i), b2 = APP_SRC.lastIndexOf("\nasync function ", i);
+    const a = Math.max(APP_SRC.lastIndexOf("\nfunction ", i), APP_SRC.lastIndexOf("\nexport function ", i));
+    const b2 = Math.max(APP_SRC.lastIndexOf("\nasync function ", i), APP_SRC.lastIndexOf("\nexport async function ", i));
     const s = Math.max(a, b2);
     assert.ok(s >= 0, `偏移 ${i} 落在某个函数外面`);
-    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:async )?function /, "").trim();
+    return APP_SRC.slice(s, s + 120).split("(")[0].replace(/^\n(?:export )?(?:async )?function /, "").trim();
   };
   const lineAt = i => {
     const s = APP_SRC.lastIndexOf("\n", i) + 1;

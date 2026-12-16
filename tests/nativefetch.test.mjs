@@ -16,7 +16,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const app = fs.readFileSync(path.join(root, "app.js"), "utf8");
+const app = fs.readFileSync(path.join(root, "app.js"), "utf8") + "\n"
+  + ["native-shell", "native-auth", "native-fetch"].map(n => fs.readFileSync(path.join(root, "js", "core", n + ".js"), "utf8")).join("\n");
 
 /* nativeFetchAll 函数体（从签名到下一个顶层 async function / const 声明） */
 function nativeFetchAllBody() {

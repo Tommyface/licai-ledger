@@ -14,7 +14,10 @@ import { fileURLToPath } from "node:url";
 import { mergeForPush, stampMs, PUSH_TOMB_DAYS } from "../js/domain/sync.js";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const read = f => fs.readFileSync(path.join(root, f), "utf8");
+const read = f => f === "app.js"
+  ? fs.readFileSync(path.join(root, f), "utf8") + "\n"
+    + ["native-shell", "native-auth", "native-fetch"].map(n => fs.readFileSync(path.join(root, "js", "core", n + ".js"), "utf8")).join("\n")
+  : fs.readFileSync(path.join(root, f), "utf8");
 
 const now = 1_800_000_000_000;          // 固定时钟，墓碑有效期才可复现
 const DAY = 86_400_000;
@@ -270,7 +273,7 @@ test("Q8 兼容：解不出时刻的老格式仍按字符串比，行为一字�
 
 test("Q8 接线：本机抓取要带 t，显示处一律走 stampText", () => {
   const app = read("app.js");
-  assert.match(app, /DATA\.settings\.lastFetch = \{[\s\S]{0,500}?t: Date\.now\(\)/,
+  assert.match(app, /(?:DATA|getData\(\))\.settings\.lastFetch = \{[\s\S]{0,500}?t: Date\.now\(\)/,
     "本机抓取没写 t：合并判据又要退回字符串比较，8 小时倒置复活");
   assert.ok(app.includes('import { mergeForPush, stampMs } from "./js/domain/sync.js";'),
     "app.js 没引 stampMs：显示层拿不到归一口径");

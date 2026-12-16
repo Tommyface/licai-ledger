@@ -29,12 +29,15 @@ const FILES = {
   "gh-proxy": "js/core/gh-proxy.js",
   "auth-keys": "js/core/auth-keys.js",
   "backup-flow": "js/domain/backup-flow.js",
+  "native-shell": "js/core/native-shell.js",
+  "native-auth": "js/core/native-auth.js",
+  "native-fetch": "js/core/native-fetch.js",
   "llm-ui": "js/domain/llm-ui.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
   "js/domain/yield-calc.js", "js/ui/svg-chart.js", "js/domain/app-update.js", "js/core/gh-proxy.js", "js/domain/llm-ui.js",
-  "js/domain/backup-flow.js",
+  "js/domain/backup-flow.js", "js/core/native-shell.js", "js/core/native-auth.js", "js/core/native-fetch.js",
 ]);
 
 /** 逻辑名 → 真实文件路径（过渡期新模块未落地时回退 app.js） */
@@ -68,6 +71,20 @@ const FN_OWNER = {
   bkBridge: "backup-flow", bkCall: "backup-flow", bkFetchSlots: "backup-flow",
   bkRestoreSlots: "backup-flow", bkCollectWeb: "backup-flow",
   exportFullBackup: "backup-flow", importFullBackup: "backup-flow",
+  /* B10-EXT-W4：本机抓取三模块 */
+  nativeFetchAvailable: "native-shell", inShellHost: "native-shell", bridgeMissingMsg: "native-shell",
+  syncAppOnly: "native-shell", nativeNavFetch: "native-shell", nativeRulesFetch: "native-shell",
+  nativeIdentifyFetch: "native-shell", navDoneHandler: "native-shell",
+  aixhubLoggedIn: "native-auth", aixhubCheck: "native-auth", aixhubLoginFlow: "native-auth",
+  aixhubLogout: "native-auth", renderAixhub: "native-auth", ledgermeCheck: "native-auth",
+  ledgermeLoginFlow: "native-auth", renderLedgerme: "native-auth", aixDoneHandler: "native-auth",
+  aixhubPurgeLegacy: "native-auth", ledgermePurgeLegacy: "native-auth",
+  nativeFetchAll: "native-fetch", autoFillRules: "native-fetch", autoFillRegCode: "native-fetch",
+  rulesOrgOk: "native-fetch", renderNavSheetRegHints: "native-fetch", nativeAutoFetchHandler: "native-fetch",
+  aixhubShellOld: "native-auth", ledgermeShellOld: "native-auth", aixhubBridge: "native-auth",
+  ledgermeLoggedIn: "native-auth", ledgermeLogout: "native-auth", aixhubLogout: "native-auth",
+  ledgermeClearNative: "native-auth", aixhubCheckNow: "native-auth", ledgermeCheckNow: "native-auth",
+  armAppOnlyRetry: "native-shell", rulesResultText: "native-fetch",
   /* B10-EXT-W1：LLM 整簇 */
   llmBridge: "llm-ui", llmReadCfg: "llm-ui", llmSaveCfg: "llm-ui",
   llmResultHtml: "llm-ui", llmCancel: "llm-ui", llmChunkHandler: "llm-ui",
@@ -75,6 +92,10 @@ const FN_OWNER = {
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));
+/** B10-EXT-W4：本机抓取三模块源码拼接（app.js 结构断言改读它，匹配式不变）。 */
+export const w4Source = () => [read("js/core/native-shell.js"), read("js/core/native-auth.js"),
+  read("js/core/native-fetch.js")].join("\n");
+
 
 /** 从顶层 function 声明切出函数体。新模块里是 `export function`，边界同样认。 */
 export function fnBody(name) {

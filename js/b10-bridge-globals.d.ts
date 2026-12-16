@@ -11,4 +11,8 @@ interface Window {
   /* B10-EXT-W2：备份回话回调（bkCall 内动态赋值） */
   __bkDone?: any;
   __bkLlmDone?: any;
+  /* B10-EXT-W4：本机抓取/登录回话回调 */
+  __aixDone?: any;
+  __navDone?: any;
+  __nativeAutoFetch?: any;
 }

@@ -10,12 +10,12 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 /* B9：内联 handler 的扫描面加上 js/ui/*.js；B10-T3 起 app.js 闭包合并源也纳入扫描
    （renderUpdBox 的 onclick 字面量跟着模块搬走）。bridgedNames 与双向校验逻辑不动。 */
-import { uiSources, webSource } from "./support/web-source.mjs";
+import { uiSources, webSource, w4Source } from "./support/web-source.mjs";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = f => fs.readFileSync(path.join(root, f), "utf8");
 
-const app = read("app.js");
+const app = read("app.js") + "\n" + w4Source();
 const html = read("index.html");
 /* inline handler 里出现的「函数名(」——忽略 event/document 这类内建。
    v130：折叠卡 summary 里的按钮写成 onclick="event.stopPropagation();fn()"，
@@ -192,7 +192,7 @@ test("规模这一栏：抓取回写、表单初值、详情展示三处都真�
     "改了本地账就得存盘 —— 净值那一支的 saveLocal 这条路根本不会走");
   assert.doesNotMatch(all.slice(at, at + 400), /fails\.push/,
     "规模没补齐不许被说成抓取失败（v84 三类口径同源）");
-  assert.ok(/assetNotes/.test(all) && /MANUAL\.asset/.test(all), "补齐结果要有单独一行归口，别混进净值那句");
+  assert.ok(/assetNotes/.test(all) && /(?:getMANUAL\(\)|MANUAL)\.asset/.test(all), "补齐结果要有单独一行归口，别混进净值那句");
   assert.doesNotMatch(all.slice(all.indexOf("applyAssetValue"), all.indexOf("applyAssetValue") + 400),
     /fails\.push/, "规模没补齐不许被说成抓取失败（v84 三类口径同源）");
 
@@ -315,7 +315,7 @@ test("v94：benchRule 进了同步字段表，benchSrc 随规则5整键同步", 
    简报框（briefBox）、字段覆盖率框（covBox）、设置页 3 个静态口径说明框、
    抓取异常告警条全部移除。判据函数本身留在模块里，这里只钉住「页面不再渲染」。 */
 test("v99：简报框/覆盖率框/静态口径说明框已下线，数据骑行不受影响", () => {
-  const app = read("app.js");
+  const app = read("app.js") + "\n" + w4Source();
   const html = read("index.html");
   assert.ok(!html.includes('id="briefBox"'), "台账页又出现 briefBox 挂点");
   assert.ok(!html.includes('id="covBox"'), "产品页又出现 covBox 挂点");

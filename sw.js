@@ -40,7 +40,11 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* B10-EXT-W3：登录态键单一真源 */
   "./js/core/auth-keys.js",
   /* B10-EXT-W2：备份流程 */
-  "./js/domain/backup-flow.js"];
+  "./js/domain/backup-flow.js",
+  /* B10-EXT-W4：本机抓取三模块 */
+  "./js/core/native-shell.js",
+  "./js/core/native-auth.js",
+  "./js/core/native-fetch.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：

@@ -21,7 +21,10 @@ import {
 } from "../js/core/disc.js";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
-const read = f => fs.readFileSync(path.join(root, f), "utf8");
+const read = f => f === "app.js"
+  ? fs.readFileSync(path.join(root, f), "utf8") + "\n"
+    + ["native-shell", "native-auth", "native-fetch"].map(n => fs.readFileSync(path.join(root, "js", "core", n + ".js"), "utf8")).join("\n")
+  : fs.readFileSync(path.join(root, f), "utf8");
 
 /* ---- 一份「填全了」的表单，各条测试在它之上做单点改动 ---- */
 const FULL = {
