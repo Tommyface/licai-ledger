@@ -237,15 +237,10 @@ test("粘贴添加：rowAddable 真执行 —— 放行与拦住的边界", asyn
   assert.equal(rowAddable(P("https://x.cn/a?prodCode=QQQQQQ1"), ""), false, "既没机构也没登记编码");
   assert.equal(rowAddable(null, "华夏理财"), false);
   /* app.js 两处必须真的都在调这个函数（抽出去了还各写一遍 = 又要不同源） */
-  const fs = await import("node:fs");
-  const src = fs.readFileSync(new URL("../app.js", import.meta.url), "utf8");
-  const seg = (from, to) => {
-    const i = src.indexOf(from), j = src.indexOf(to, i);
-    assert.ok(i > 0 && j > i, `app.js 里找不到 ${from} → ${to}`);
-    return src.slice(i, j);
-  };
-  assert.match(seg("function previewLink", "function saveFromLink"), /rowAddable/, "预览没走同一个判据函数");
-  assert.match(seg("function saveFromLink", "\nfunction openNav"), /rowAddable/, "落库没走同一个判据函数");
+  /* P1-W1 第三刀：previewLink/saveFromLink 已迁到 disc-config.js，数据源随之切换，
+     匹配式与断言语义逐字不变（fnBody 按归属表自动切到新文件）。 */
+  assert.match(fnBody("previewLink"), /rowAddable/, "预览没走同一个判据函数");
+  assert.match(fnBody("saveFromLink"), /rowAddable/, "落库没走同一个判据函数");
 });
 
 test("粘贴：代码 + 金额 / 手机号 / 日期串 / 身份证 不能被粘成一个产品代码", () => {

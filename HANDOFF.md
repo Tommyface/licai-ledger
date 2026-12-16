@@ -256,3 +256,17 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
   - `store.js` 的 `DataShape` typedef 补可选字段 `tomb?`（运行时由 `tombstones()` 惰性初始化，之前无 js 模块访问该字段故未暴露；仅类型标注，不改运行时）。
 - **终验矩阵**：web `npm run check` 544/544 + tsc 0 error + 5 段脚本全绿；import 闭包 37 模块（+migrate-core）全在 SHELL；`verify-web.sh` rc=0 识别 v156；`check_bridge_guard.py` rc=0；运行时冒烟（注入生效、tombAdd/tombstones 读写、shareCode 搬迁、MERGE_FIELDS 完整）全过。
 - **本地提交，未推送**。剩余 P1 候选：GitHub 同步（2875–3033，Token/网络敏感、牵连 `window.__ghDone` 桥契约，需谨慎）、底层配置与申赎规则（耦合 UI 较重）、监控（729 行最大块）。
+
+### 8.5 第三刀：底层配置与申赎规则 T1（v157，本地提交）
+
+- **改动**：新增 `js/domain/disc-config.js`，把 app.js「底层配置与申赎规则（T1）」整块（原 1577–2008，约 419 行）迁出，共 12 个函数（`discStatusText`/`holdingsCard`/`discCard`/`openDisc`/`saveDisc`/`prodLabel`/`findDupProduct`/`openLinkAdd`/`parseProductLines`/`setLinkSave`/`previewLink`/`saveFromLink`）+ `DISC_STATUS_TEXT` 常量。app.js import 回来，全部调用点零改动，app.js 减 440 行。这是三刀里 UI 耦合最重的一块。
+- **依赖处理**：
+  - disc/paste/orgs/webank/native/util/sheet 的函数（normDisc/parseDiscForm/rowAddable/matchShelf/nativeFetchAvailable/openSheet 等）新模块直接 import。
+  - `DATA` 从 store.js import live binding。
+  - app.js 私有的 `saveLocal`/`renderProdDetail`/`renderProd`/`renderHome`/`autoPush`/`webankHintHtml`/`UI`/`RULES_QUOTES` 共 8 项，用 `setDiscConfigDeps({...})` 反向注入；`UI` 与 `RULES_QUOTES` 会被整体重新赋值或原地改，用 getter 延迟取值。
+  - 逐字等价：脚本从 app.js 原文精确提取整块、只做机械符号替换（`UI.`→`_getUI().`、`saveLocal()`→`_saveLocal()`、8 类适配），逐函数比对 12 函数 + 常量全部等价（0 差异）。
+  - **window 桥接契约不变**：`openDisc`/`saveDisc`/`saveFromLink`/`previewLink`/`openLinkAdd` 仍在 app.js 的 `Object.assign(window,...)` 表里（import 回来的符号），inline onclick 全靠 webSource 闭包覆盖新模块，handlers 双向校验照过。
+  - TS 适配（仅类型、不改运行时）：新模块内本地重声明 `$` 为返回 `any`（原块在 app.js 不受 tsc 检查，进 js/ 后需标注才能过 `$("x").value`）；`_webankHintHtml` 注入槽签名补一个 `any` 参数。
+- **W3 测试解耦**（数据源适配、匹配式/文案不变）：`web-source.mjs` 登记 `disc-config` 归属 + 12 函数 FN_OWNER；`app_core.test.mjs`（previewLink/saveFromLink 切片改 `fnBody`）、`disc.test.mjs`（状态文案/接线/缺项提示断言改读 disc-config.js，disc.js import 正则路径 `./js/core`→`../core`）、`bocmob_v135.test.mjs`（findDupProduct 查重 + bocPid 落库）、`webank.test.mjs`（粘贴预览接线）数据源切换。
+- **终验矩阵**：web `npm run check` 544/544 + tsc(5.6.3 语义) 0 error + version/syntax/imports/calendar 全绿；import 闭包 38 模块（+disc-config）全在 SHELL、0 悬空；`verify-web.sh` rc=0 识别 v157；`check_bridge_guard.py` rc=0（36 方法契约未变）；运行时冒烟（注入槽生效、DATA live binding、discStatusText 口径、findDupProduct 查重、parseProductLines 批内去重）全过。
+- **本地提交，未推送**。P1 剩余候选：GitHub 同步（Token/桥敏感）、监控（729 行最大块）。三刀累计 app.js 从 4081 降至约 3670 行。

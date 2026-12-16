@@ -179,10 +179,11 @@ test("录入状态只有三档，任何来源都产生不出第四种值", () =>
   assert.equal(normDisc(Object.assign({}, full, { status: "随手写的" })).status, "manual");
   assert.equal(normDisc(Object.assign({}, full, { source: null })).status, "none");
   /* 文案层面：三档都得有中文，缺一档界面就会显示 undefined */
-  const app = read("app.js");
-  assert.ok(app.includes('DISC_STATUS_TEXT = { none: "未录入", manual: "手工录入", auto: "检索回填" }'),
+  /* P1-W1 第三刀：discStatusText / DISC_STATUS_TEXT 已迁到 disc-config.js，数据源切换，匹配式不变。 */
+  const cfg = read("js/domain/disc-config.js");
+  assert.ok(cfg.includes('DISC_STATUS_TEXT = { none: "未录入", manual: "手工录入", auto: "检索回填" }'),
     "状态中文映射少了档位或改了措辞，缺出处那条分支也要跟着复核");
-  assert.ok(app.includes('if (!d.source) return "缺出处";'),
+  assert.ok(cfg.includes('if (!d.source) return "缺出处";'),
     "有内容追不到出处时必须显示缺出处，不能显示未录入");
 });
 
@@ -190,16 +191,18 @@ test("录入状态只有三档，任何来源都产生不出第四种值", () =>
 
 test("详情页有这张卡，且两个入口都挂回了 window", () => {
   const app = read("app.js");
-  /* 导入行允许换行，但必须从 disc.js 拿到这一层的全部口径出口 */
-  const imp = /import \{([^}]*)\} from "\.\/js\/core\/disc\.js";/.exec(app);
-  assert.ok(imp, "app.js 没接上 disc.js");
+  /* P1-W1 第三刀：这一层的口径实现搬到 disc-config.js，接线断言的数据源随之切换。
+     导入行允许换行，仍必须从 disc.js 拿到全部口径出口（匹配式与语义不变）。 */
+  const cfg = read("js/domain/disc-config.js");
+  const imp = /import \{([^}]*)\} from "\.\.\/core\/disc\.js";/.exec(cfg);
+  assert.ok(imp, "disc-config.js 没接上 disc.js");
   ["DISC_TIERS", "normDisc", "parseDiscForm", "discGaps", "discHasContent", "feeRateFor",
     "DISC_TIER_LABEL", "DISC_GAP_LABEL"].forEach(n =>
-    assert.ok(imp[1].split(",").map(x => x.trim()).filter(Boolean).indexOf(n) >= 0, `disc.js 的 ${n} 没被 app.js 导入`));
+    assert.ok(imp[1].split(",").map(x => x.trim()).filter(Boolean).indexOf(n) >= 0, `disc.js 的 ${n} 没被 disc-config.js 导入`));
   assert.ok(app.includes("${discCard(p, pos)}"), "产品详情里没渲染底层配置卡");
-  assert.ok(app.includes('if (!d.source) return "缺出处";'),
+  assert.ok(cfg.includes('if (!d.source) return "缺出处";'),
     "有内容却追不到出处时，状态必须显示「缺出处」——说成未录入是撒谎，说成已录入等于盖了可信的章");
-  assert.ok(app.includes("const warn = gaps.length && discHasContent(d)"),
+  assert.ok(cfg.includes("const warn = gaps.length && discHasContent(d)"),
     "缺项提示要在有内容时才出现，未录入的干净产品不该被一堆警告刷屏");
   const bridge = app.slice(app.indexOf("Object.assign(window, {"));
   assert.ok(bridge.includes("openDisc") && bridge.includes("saveDisc"),

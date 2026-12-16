@@ -39,6 +39,8 @@ const FILES = {
   "portfolio-core": "js/domain/portfolio-core.js",
   /* P1-W1 第二刀：删除墓碑 + 数据迁移与去重 */
   "migrate-core": "js/domain/migrate-core.js",
+  /* P1-W1 第三刀：底层配置与申赎规则（T1） */
+  "disc-config": "js/domain/disc-config.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -106,6 +108,11 @@ const FN_OWNER = {
   applyTombs: "migrate-core", navCount: "migrate-core", hasTrade: "migrate-core",
   mergeRank: "migrate-core", isSameProduct: "migrate-core", absorbProduct: "migrate-core",
   migrateData: "migrate-core", notifyMigrate: "migrate-core",
+  /* P1-W1 第三刀：底层配置与申赎规则（含 inline onclick 入口，webSource 闭包扫描覆盖） */
+  discStatusText: "disc-config", holdingsCard: "disc-config", discCard: "disc-config",
+  openDisc: "disc-config", saveDisc: "disc-config", prodLabel: "disc-config",
+  findDupProduct: "disc-config", openLinkAdd: "disc-config", parseProductLines: "disc-config",
+  setLinkSave: "disc-config", previewLink: "disc-config", saveFromLink: "disc-config",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));

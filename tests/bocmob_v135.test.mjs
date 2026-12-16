@@ -114,9 +114,11 @@ test("monitorRows：boc 行的标签/额度/状态三件套", () => {
 });
 
 test("app.js：bocPid 落库/表单/查重三处接线", () => {
-  assert.ok(app.includes("bocPid: x.r.bocPid ||"), "粘贴落库要带 bocPid");
+  /* P1-W1 第三刀：粘贴落库迁到 disc-config.js，数据源切换，匹配式不变。 */
+  assert.ok(sourceOf("disc-config").includes("bocPid: x.r.bocPid ||"), "粘贴落库要带 bocPid");
   assert.ok(app.includes('id="pBocPid"'), "产品表单要有 bocPid 输入框");
-  assert.ok(app.includes("String(p.bocPid || \"\").toUpperCase() === bp"),
+  /* P1-W1 第三刀：findDupProduct 迁到 disc-config.js，断言数据源切换，匹配式不变。 */
+  assert.ok(sourceOf("disc-config").includes("String(p.bocPid || \"\").toUpperCase() === bp"),
     "findDupProduct 要按 bocPid 查重");
   assert.ok(app.includes('patch.bocPid'), "saveProduct 要收集 bocPid");
 });

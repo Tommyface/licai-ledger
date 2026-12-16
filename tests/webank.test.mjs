@@ -171,9 +171,11 @@ test("接线：app.js 导入静态索引与判据，并在详情/录入/扫码�
      `function webankBlock(p) {` 满足，接线测试会假绿（变异反证抓到过）。 */
   assert.match(app, /\$\{webankBlock\(p\)\}/, "产品详情没挂动态字段区（要匹配模板插值，不是函数定义）");
   assert.match(app, /const hint = webankHintHtml\(code\)/, "产品表单实时提示没接");
-  assert.match(app, /webankHintHtml\(r\.prodCode/, "链接/粘贴预览没接");
   assert.match(app, /matchShelf\(WEBANK_SHELF, line\)/, "扫码回填没接");
-  assert.match(app, /matchShelf\(WEBANK_SHELF, x\.key/, "多行预览没接");
+  /* P1-W1 第三刀：粘贴预览/落库接线迁到 disc-config.js，数据源切换，匹配式不变。 */
+  const cfg = read("js/domain/disc-config.js");
+  assert.match(cfg, /webankHintHtml\(r\.prodCode/, "链接/粘贴预览没接");
+  assert.match(cfg, /matchShelf\(WEBANK_SHELF, x\.key/, "多行预览没接");
 });
 test("接线：详情动态区金额走 shown()，缺字段不占位，未命中不显示", () => {
   const app = read("app.js");
