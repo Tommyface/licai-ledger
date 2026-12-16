@@ -80,6 +80,8 @@ import { ghReq, ghAvailable, ghDoneHandler, _ghDone, setGhDeps } from "./js/core
 /* B10-EXT-W1：LLM 整簇已迁出到 llm-ui.js；app.js 只 import 仍在本文件使用的几个符号
    （备份簇 llmBkBridge 用 llmBridge、window 导出表用 llmCancel）+ 三个回调 handler 供适配行挂载。 */
 import { llmBridge, llmCancel } from "./js/domain/llm-ui.js";
+/* B10-EXT-W3：登录态键提成单一真源（秒讯/账本/备份三处共用）。 */
+import { AIX_LS, AIX_LEGACY_TOKEN, LGM_LS, LGM_LEGACY_COOKIE } from "./js/core/auth-keys.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -3704,16 +3706,6 @@ let _nativeBusy = false;
    Cookie 和 token 是同一类东西：拿到就等于顶着用户的账号去要数据。它以前躺在
    licai.ledgermeCookie 里，明文、可读、不清缓存就一直在 —— 现在页面手里没有它，
    粘贴那一次交给原生侧落盘，之后每一轮抓取都由原生侧注入。 */
-const AIX_LS = {
-  email: "licai.aixhubEmail",
-  at: "licai.aixhubAt", lic: "licai.aixhubLic", chk: "licai.aixhubChk"
-};
-const AIX_LEGACY_TOKEN = "licai.aixhubToken";   /* 历史遗留的明文键，见到就删，不读不传 */
-const LGM_LS = {
-  user: "licai.ledgermeUser",
-  name: "licai.ledgermeName", at: "licai.ledgermeAt", chk: "licai.ledgermeChk"
-};
-const LGM_LEGACY_COOKIE = "licai.ledgermeCookie";   /* 同上：只删不读 */
 const _aixDone = {};
 let _aixChecking = false, _aixAutoTried = false;
 let _lgmChecking = false, _lgmAutoTried = false;

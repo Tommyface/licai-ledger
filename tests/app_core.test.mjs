@@ -1010,13 +1010,14 @@ test("秒讯：会员到期不再本地跳过，抓不到才提示；也不再�
 /* ---------- v78：秒讯登录态从 localStorage 搬进本机加密区（铁律 #6） ---------- */
 
 test("v78：页面不再持有任何秒讯 token 的键位，历史明文键装载即删", () => {
-  const s = APP_SRC.indexOf("const AIX_LS = {");
-  const e = APP_SRC.indexOf("};", s);
+  const KEYS_SRC = readFileSync(new URL("../js/core/auth-keys.js", import.meta.url), "utf8");
+  const s = KEYS_SRC.indexOf("const AIX_LS = {");
+  const e = KEYS_SRC.indexOf("};", s);
   assert.ok(s > 0 && e > s, "AIX_LS 键位表的位置变了，切片失败");
-  assert.ok(!/token/i.test(APP_SRC.slice(s, e)),
+  assert.ok(!/token/i.test(KEYS_SRC.slice(s, e)),
     "AIX_LS 里又有 token 键位了：值只能待在原生加密区");
-  /* 整份 app.js 里带 token 字样的 localStorage 键名，只许那一个「见到就删」的历史键 */
-  const named = [...new Set([...APP_SRC.matchAll(/["'`]licai\.[A-Za-z]*[Tt]oken["'`]/g)].map(m => m[0]))];
+  /* 整份闭包合并源里带 token 字样的 localStorage 键名，只许那一个「见到就删」的历史键 */
+  const named = [...new Set([...webSource().matchAll(/["'`]licai\.[A-Za-z]*[Tt]oken["'`]/g)].map(m => m[0]))];
   assert.deepEqual(named, ['"licai.aixhubToken"'],
     "出现了新的 token 键名，或历史键名被改名（老用户磁盘上那份就删不掉了）：" + named.join(", "));
   const purge = fnBody("aixhubPurgeLegacy");
@@ -1081,13 +1082,14 @@ test("v78：卡片文案说实话 —— 值在本机加密区，且不许出现
    都在这里钉住 —— Java 那侧由私有仓的 check_bridge_guard.py 钉。 */
 
 test("v79：页面不再持有任何账本 Cookie 的键位，历史明文键装载即删", () => {
-  const s = APP_SRC.indexOf("const LGM_LS = {");
-  const e = APP_SRC.indexOf("};", s);
+  const KEYS_SRC = readFileSync(new URL("../js/core/auth-keys.js", import.meta.url), "utf8");
+  const s = KEYS_SRC.indexOf("const LGM_LS = {");
+  const e = KEYS_SRC.indexOf("};", s);
   assert.ok(s > 0 && e > s, "LGM_LS 键位表的位置变了，切片失败");
-  assert.ok(!/cookie/i.test(APP_SRC.slice(s, e)),
+  assert.ok(!/cookie/i.test(KEYS_SRC.slice(s, e)),
     "LGM_LS 里又有 cookie 键位了：值只能待在原生加密区（铁律 #6）");
-  /* 整份 app.js 里带 cookie 字样的 localStorage 键名，只许那一个「见到就删」的历史键 */
-  const named = [...new Set([...APP_SRC.matchAll(/["'`]licai\.[A-Za-z]*[Cc]ookie["'`]/g)].map(m => m[0]))];
+  /* 整份闭包合并源里带 cookie 字样的 localStorage 键名，只许那一个「见到就删」的历史键 */
+  const named = [...new Set([...webSource().matchAll(/["'`]licai\.[A-Za-z]*[Cc]ookie["'`]/g)].map(m => m[0]))];
   assert.deepEqual(named, ['"licai.ledgermeCookie"'],
     "出现了新的 cookie 键名，或历史键名被改名（老用户磁盘上那份就删不掉了）：" + named.join(", "));
   const purge = fnBody("ledgermePurgeLegacy");
