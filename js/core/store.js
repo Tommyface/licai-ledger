@@ -37,3 +37,11 @@ export function setSyncSt(v) { SYNC_ST = v; }
 /** @type {any} */
 export let MANUAL = {};
 export function setMANUAL(v) { MANUAL = v; }
+
+/* P1-W1：数据版本号。每次 saveLocal（任何对 DATA 的持久化改动）+1，
+   position() 的结果缓存据此失效；同步逻辑用它判断「payload 生成后有没有新编辑」。
+   原先是 app.js 的私有 let _POS_VER（app 写 / position 读 / 同步逻辑读），
+   收益计算核心拆到 portfolio-core.js 后成为跨模块共享状态，按 W2 模式收口到这里：
+   app.js 写走 bumpPosVer()，各读点 import 这个 live binding，语义逐字不变。 */
+export let POS_VER = 0;
+export function bumpPosVer() { POS_VER++; }

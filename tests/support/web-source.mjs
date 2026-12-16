@@ -35,6 +35,8 @@ const FILES = {
   "llm-ui": "js/domain/llm-ui.js",
   /* B10-EXT-W2：跨模块可变状态单一真源 */
   store: "js/core/store.js",
+  /* P1-W1：收益计算核心（T+1 份额/持仓/区间收益） */
+  "portfolio-core": "js/domain/portfolio-core.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -91,6 +93,12 @@ const FN_OWNER = {
   llmBridge: "llm-ui", llmReadCfg: "llm-ui", llmSaveCfg: "llm-ui",
   llmResultHtml: "llm-ui", llmCancel: "llm-ui", llmChunkHandler: "llm-ui",
   llmDoneHandler: "llm-ui", llmCfgHandler: "llm-ui",
+  /* P1-W1：收益计算核心整块迁出；fnBody("monthProfit"/"marketOn") 等断言的
+     匹配式逐字不变，只是函数体改从 portfolio-core.js 切。 */
+  sharesOn: "portfolio-core", hasAnyTrade: "portfolio-core", applyCalendarConfig: "portfolio-core",
+  navStaleInfo: "portfolio-core", dayDisclosed: "portfolio-core", position: "portfolio-core",
+  portfolio: "portfolio-core", periodProfit: "portfolio-core", dayProfit: "portfolio-core",
+  monthProfit: "portfolio-core", marketOn: "portfolio-core", annualize: "portfolio-core",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));

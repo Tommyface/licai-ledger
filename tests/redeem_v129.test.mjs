@@ -143,7 +143,8 @@ test("接线：赎回表单锁 T 日、有全部赎回按钮、渲染走 settleL
   assert.match(app, /t\.arrivalDate = confirmDate;/);
   assert.match(app, /const settles = settleLedger\(DATA\.products, DATA\.trades, today\(\)\)/,
     "交易记录与已实现清单必须读动态结算表");
-  assert.match(app, /const totalRealized = all\.reduce\(\(s, r\) => s \+ r\.pos\.realized, 0\)/,
+  /* P1-W1：portfolio() 整块迁到 portfolio-core.js，数据源随归属表切换，断言式逐字不变。 */
+  assert.match(sourceOf("portfolio-core"), /const totalRealized = all\.reduce\(\(s, r\) => s \+ r\.pos\.realized, 0\)/,
     "累计已实现必须与持仓计算同源");
   assert.match(sourceOf("monthly-report"), /settleLedger\(DATA\.products, DATA\.trades, td\)/,
     "月报也要吃动态结算表");

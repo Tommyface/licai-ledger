@@ -216,3 +216,29 @@ v152 §1.2 约定 `__ghDone`/`__updDone`/`__updProg` 三条 handler 赋值行固
 - **未推送、未发版**。web ahead **24**（交接基线 19 + W1/W3/W2/W4/W5 五个本地提交）、data ahead **6**（交接基线 5 + W1 为适配 2g 闭包新布局提交的 `5ba7e17` 夹具更新）。
 - 两仓**必须同批推送**：B10-EXT 后私有仓门禁已扫闭包，只推一仓会让 CI 用旧门禁扫新模块而漏检。
 - ⚠️ **推送前轮换 GitHub PAT**（令牌曾在历史对话明文出现）；发版需与新 APK 同批（SHELL 只加不删已保证旧 APK 镜像兼容）。
+
+---
+
+## 8. P1 结构改进 · W1 收益计算核心拆分（v155，本地提交）
+
+> 依据 `/workspace/项目代码结构审查与改进建议.md` 的 P1（W-1 继续拆 app.js + W-3 测试解耦）。第一刀选内聚度最高、副作用最小的「收益计算核心」块。
+
+### 8.1 改动
+- 新增 `js/domain/portfolio-core.js`：逐字迁出 app.js「收益计算核心」12 个函数（sharesOn / hasAnyTrade / applyCalendarConfig / navStaleInfo / dayDisclosed / position / portfolio / periodProfit / dayProfit / monthProfit / marketOn / annualize）。app.js 顶部 import 回来，全部调用点零改动；app.js 减 152 行。
+- `js/core/store.js` 新增 `POS_VER` live binding + `bumpPosVer()`：`_POS_VER` 原是 app.js 私有状态（saveLocal 写 / position 与同步 dirty 判断读），拆块后成跨模块共享状态，按 W2 模式收口。app.js 的 `let _POS_VER` 与 `_POS_VER++` 改为 import + `bumpPosVer()`，同步逻辑 5 处读点改 `POS_VER`，语义逐字不变。
+- sw.js：SHELL 加 `./js/domain/portfolio-core.js`，CACHE v154→v155；app.js APP_VER 同步 v155。
+
+### 8.2 W3 测试解耦（数据源适配，断言式逐字不变）
+- `tests/support/web-source.mjs`：FILES 登记 `portfolio-core`、FN_OWNER 登记 12 个函数归属 → `fnBody("monthProfit"/"marketOn")` 等自动切到新文件。
+- `tests/redeem_v129.test.mjs`：`const totalRealized = all.reduce(...)` 断言的数据源从 `app` 改为 `sourceOf("portfolio-core")`，匹配式与断言文案不变。
+
+### 8.3 终验矩阵（全部 rc=0）
+| 门禁 | 结果 |
+|---|---|
+| web `npm run check` | ✅ 544/544、tsc(本地 TS) 0 error、check-version/syntax/imports/calendar 全过 |
+| web import 闭包 | 36 模块（v154 的 35 → +portfolio-core），全在 SHELL；`check-imports` 0 悬空 |
+| 私有仓 `verify-web.sh` | ✅ rc=0，识别 v155，36 JS 齐全、G1/G2、36 方法全过 |
+| `check_bridge_guard.py` | ✅ rc=0，@JavascriptInterface 与 window.__ 契约未变 |
+| 运行时冒烟 | ✅ POS_VER live binding 真源同步、position/portfolio 读 store 正常、bump 后缓存正确失效 |
+
+- **本地提交，未推送**。后续 P1 增量（下一块候选：数据迁移与去重 / GitHub 同步）可沿用本刀模式。
