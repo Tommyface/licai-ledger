@@ -1632,7 +1632,8 @@ test("v115：取消按钮之外不许调 cancel", () => {
 });
 
 test("v128 监控职责边界：网页层不设 JS 定时轮询、不直连微众，后台常驻/通知归 Java 前台服务", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  /* W3：监控主干已迁到 monitor.js，切数据源；匹配式逐字不变。 */
+  const src = sourceOf("monitor");
   /* v129：阶段 1 探测（QUOTA_ST）已下线，切片终点改用 renderMonitor() 这个稳定锚点 */
   const seg = src.slice(src.indexOf("const MONITOR_ST ="), src.indexOf("function renderMonitor() {"));
   assert.ok(seg.length > 3000, "监控主干段落定位失败（MONITOR_ST / renderMonitor 被改动）");
@@ -1664,7 +1665,7 @@ test("v128 监控职责边界：网页层不设 JS 定时轮询、不直连微�
 });
 
 test("v128 网页版降级：无 native 时如实报不可后台常驻，且有超时兜底", () => {
-  const src = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+  const src = sourceOf("monitor");
   const nm = src.slice(src.indexOf("function nativeMonitor(mode, cfg)"),
                        src.indexOf("async function monitorStatusFetch"));
   assert.match(nm, /if \(!nativeFetchAvailable\(\)\)/);

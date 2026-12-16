@@ -43,6 +43,8 @@ const FILES = {
   "disc-config": "js/domain/disc-config.js",
   /* P1-W1 第四刀：GitHub 同步（Token 直连私有仓库） */
   "gh-sync": "js/domain/gh-sync.js",
+  /* P1-W1 第五刀：v128 正式监控（微众匿名货架 + 我的产品池） */
+  "monitor": "js/domain/monitor.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
@@ -120,6 +122,14 @@ const FN_OWNER = {
   openSync: "gh-sync", saveSyncCfg: "gh-sync", b64ToUtf8: "gh-sync", utf8ToB64: "gh-sync",
   syncCfgHas: "gh-sync", syncCfgOk: "gh-sync", syncShellOld: "gh-sync", syncPurgeLegacy: "gh-sync",
   syncCardText: "gh-sync", ghSet: "gh-sync", fetchRulesFeed: "gh-sync",
+  /* P1-W1 第五刀：v128 正式监控整块；源断言匹配式不变，函数体改从 monitor.js 切。 */
+  monitorCfgLoad: "monitor", monitorCfgPersist: "monitor", monitorPushCfgIfRunning: "monitor",
+  monitorCfgSave: "monitor", monitorWatchSet: "monitor", monitorWatchOne: "monitor",
+  monitorBankOrgOf: "monitor", monitorPoolProducts: "monitor", monitorWatchAll: "monitor",
+  monitorWatchNone: "monitor", nativeMonitor: "monitor", monitorStatusFetch: "monitor",
+  putBankRows: "monitor", monitorRefresh: "monitor", monitorStart: "monitor", monitorStop: "monitor",
+  monitorPoolHtml: "monitor", monitorStatusHtml: "monitor", monitorLogHtml: "monitor",
+  renderMonitorMain: "monitor", renderMonitor: "monitor",
 };
 export const ownerOf = (name) => FN_OWNER[name] || "app";
 export const sourceForFn = (name) => sourceOf(ownerOf(name));

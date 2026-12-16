@@ -13,6 +13,8 @@ const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 const quota = readFileSync(new URL("../js/core/quota.js", import.meta.url), "utf8");
+/* W3：监控池渲染迁到 monitor.js，源断言改读它（匹配式不变）。 */
+const mon = readFileSync(new URL("../js/domain/monitor.js", import.meta.url), "utf8");
 const pkg = readFileSync(new URL("../package.json", import.meta.url), "utf8");
 const ci = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
 
@@ -82,9 +84,9 @@ test("版本钉：APP_VER / CACHE 同步 v138", () => {
 
 test("v132 接线：渲染层用 quotaLabel + 建行清单角标，两处测试清单都登记", () => {
   assert.match(quota, /export function ccbQuotaText\(/, "格式化纯函数单点");
-  assert.match(app, /quotaLabel/, "右侧标签取自行数据");
-  assert.match(app, /建行清单/, "绿色角标");
-  assert.match(app, /额度清单/, "额度来源可追溯展示");
+  assert.match(mon, /quotaLabel/, "右侧标签取自行数据");
+  assert.match(mon, /建行清单/, "绿色角标");
+  assert.match(mon, /额度清单/, "额度来源可追溯展示");
   assert.match(html, /参考剩余额度/, "③ 段口径说明");
   assert.match(html, /建行清单/);
   assert.match(html, /额度数值有变化也会推一条系统通知/, "③ 段写明额度变化会通知");

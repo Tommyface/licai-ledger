@@ -132,6 +132,8 @@ test("月报：传入 settleMap 时到账金额/已实现取动态结算值（�
 /* ---- 接线钉子：改回旧写法就红 ---- */
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+/* W3：监控池渲染迁到 monitor.js，源断言改读它（匹配式不变）。 */
+const mon = readFileSync(new URL("../js/domain/monitor.js", import.meta.url), "utf8");
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 
 test("接线：赎回表单锁 T 日、有全部赎回按钮、渲染走 settleLedger 动态值", () => {
@@ -155,13 +157,13 @@ test("接线：赎回表单锁 T 日、有全部赎回按钮、渲染走 settleL
 test("接线：阶段 1 自检已下线、监控池与产品页全量一致", () => {
   assert.ok(!/QUOTA_PROBE_MODE|quotaProbeRun|quotaPickSet|const QUOTA_ST/.test(app));
   assert.ok(!/id="quotaPick"|id="quotaResult"|id="quotaCodes"/.test(html));
-  assert.match(app, /function monitorPoolProducts\(\)/);
+  assert.match(mon, /function monitorPoolProducts\(\)/);
   /* v131：用户要求可监控产品与产品页添加的所有产品一致 —— 不再因清仓排除，
      清仓产品保留在池子里（标注渠道后仍可盯额度/披露）。 */
   assert.ok(!/hasAnyTrade\(p\) && position\(p\)\.shares <= 0/.test(
-    app.slice(app.indexOf("function monitorPoolProducts()"),
-              app.indexOf("function monitorPoolProducts()") + 200)),
+    mon.slice(mon.indexOf("function monitorPoolProducts()"),
+              mon.indexOf("function monitorPoolProducts()") + 200)),
     "监控池不许再按清仓过滤（v131 与产品页全量一致）");
-  assert.match(app, /monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/,
+  assert.match(mon, /monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/,
     "池子渲染走分流纯函数 monitorRows（webank 轨 + bank 轨）");
 });

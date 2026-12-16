@@ -11,6 +11,8 @@ import {
 import { detectOrg } from "../js/core/orgs.js";
 
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+/* W3：监控主干迁到 monitor.js，源断言改读它（匹配式不变）。 */
+const mon = readFileSync(new URL("../js/domain/monitor.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 
 /* 台账产品形状取自真实字段：prodCode=货架码、regCode=Z 编码、inst=机构栏 */
@@ -102,15 +104,15 @@ test("bankRowText / bankNotifyBody：披露文案与通知正文", () => {
 });
 
 test("v131 接线：双轨 watch、refresh 带配置、池子渲染走 monitorRows", () => {
-  assert.match(app, /function monitorWatchOne\(code, ch\)/, "勾选分轨（ch=webank|bank）");
-  assert.match(app, /function monitorWatchSet\(list, bankList\)/, "双轨写配置");
-  assert.match(app, /monitorWatchOne\('\$\{esc\(r\.code\)\}','\$\{isBank \? "bank" : "webank"\}'\)/,
+  assert.match(mon, /function monitorWatchOne\(code, ch\)/, "勾选分轨（ch=webank|bank）");
+  assert.match(mon, /function monitorWatchSet\(list, bankList\)/, "双轨写配置");
+  assert.match(mon, /monitorWatchOne\('\$\{esc\(r\.code\)\}','\$\{isBank \? "bank" : "webank"\}'\)/,
     "行内 onclick 带轨参数");
-  assert.match(app, /if \(ch === "bank"\) cfgB\.push\(\{ code, org: detectOrg\(p\) \}\)/,
+  assert.match(mon, /if \(ch === "bank"\) cfgB\.push\(\{ code, org: detectOrg\(p\) \}\)/,
     "全选按轨入列，bank 元素带机构提示");
-  assert.match(app, /monitorWatchSet\(\[\], \[\]\)/, "清空清两轨");
-  assert.match(app, /const rows = monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/);
-  assert.match(app, /微众货架 \$\{nWeb\} · 银行披露页 \$\{nBank\}/, "头部计数分轨显示");
+  assert.match(mon, /monitorWatchSet\(\[\], \[\]\)/, "清空清两轨");
+  assert.match(mon, /const rows = monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/);
+  assert.match(mon, /微众货架 \$\{nWeb\} · 银行披露页 \$\{nBank\}/, "头部计数分轨显示");
   assert.match(html, /橙色「微众货架」标/, "分流图例说明");
   assert.match(html, /蓝色「披露页」标/, "分流图例说明");
 });

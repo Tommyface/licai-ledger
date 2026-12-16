@@ -8,6 +8,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { sourceOf } from "./support/web-source.mjs";
 import {
   QUOTA_PROBE_MODE, QUOTA_CODE_MAX, QUOTA_WEBANK_LEN,
   quotaCandidateCodes, validateProbe, probeRows,
@@ -20,6 +21,8 @@ import {
 } from "../js/core/quota.js";
 
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
+/* W3：监控主干迁到 js/domain/monitor.js，源断言改读它（匹配式不变，仅切数据源）。 */
+const mon = sourceOf("monitor");
 const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const sw = readFileSync(new URL("../sw.js", import.meta.url), "utf8");
 const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
@@ -111,7 +114,7 @@ test("probeRows：命中/未命中口径、ret_code、耗时都进文本；raw �
 /* ---- v127 / v128 接线与版本钉子 ---- */
 test("接线：APP_VER 动态格式、import quota.js、go 分派、全局导出（v129 自检已下线）", () => {
   assert.match(app, /const APP_VER = "v\d+";/);
-  assert.match(app, /from "\.\/js\/core\/quota\.js"/);
+  assert.match(mon, /from "[^"]*core\/quota\.js"/);
   assert.match(app, /if \(pid === "pg-monitor"\) renderMonitor\(\);/);
   assert.ok(!app.slice(app.indexOf("Object.assign(window, {")).includes("renderMonitor,"),
     "renderMonitor 只由 go() 内部调用，不该进 window 导出清单（会被判多余）");
@@ -148,8 +151,8 @@ test("v129：阶段 1 探测透传已从网页层下线（quota.js 纯函数仍�
     "网页层不再发 POST 裸数组探测请求");
   assert.ok(!/探测完成 ·|开始连通性自检/.test(app), "探测结果区文案已移除");
   /* 正式监控仍走通用桥，零新增桥出口 */
-  assert.match(app, /window\.NativeNav\.fetch\(id, JSON\.stringify\(cfg \? \{ mode, cfg \} : \{ mode \}\)\)/);
-  assert.match(app, /上次回包成功（ret_code 21400000/, "出口可达性改由服务状态行反映");
+  assert.match(mon, /window\.NativeNav\.fetch\(id, JSON\.stringify\(cfg \? \{ mode, cfg \} : \{ mode \}\)\)/);
+  assert.match(mon, /上次回包成功（ret_code 21400000/, "出口可达性改由服务状态行反映");
 });
 
 /* ============================================================
@@ -423,38 +426,38 @@ test("validateMonitorStatus：合法包放行，坏包整包拒收", () => {
 });
 
 test("v128 接线：app.js 正式监控主干（快照校验 / status 校验 / 启停透传 / v129 自检下线）", () => {
-  assert.match(app, /MONITOR_WATCH_MAX, MONITOR_CFG_KEY,/);
-  assert.match(app, /normMonitorCfg, parseWebank, webankRows, validateMonitorStatus,/);
-  assert.match(app, /monitorRows, monitorChannelOf, monitorChannelCode, bankNotifyBody,/,
+  assert.match(mon, /MONITOR_WATCH_MAX, MONITOR_CFG_KEY,/);
+  assert.match(mon, /normMonitorCfg, parseWebank, webankRows, validateMonitorStatus,/);
+  assert.match(mon, /monitorRows, monitorChannelOf, monitorChannelCode, bankNotifyBody,/,
     "v131 分流纯函数（微众货架轨 / 银行披露页轨）从 quota.js 引入");
-  assert.match(app, /const raw = r\.snapshot;/, "快照只能来自服务 status 回包，绝不直连微众");
-  assert.match(app, /const snap = parseWebank\(raw\)/, "快照必须过整包校验才进页面");
-  assert.match(app, /if \(snap\.ok\) \{ MONITOR_ST\.snapshot = snap/, "坏快照不进页面");
-  assert.match(app, /putBankRows\(rawB\)|putBankRows\(JSON\.parse\(rawB\)\)/,
+  assert.match(mon, /const raw = r\.snapshot;/, "快照只能来自服务 status 回包，绝不直连微众");
+  assert.match(mon, /const snap = parseWebank\(raw\)/, "快照必须过整包校验才进页面");
+  assert.match(mon, /if \(snap\.ok\) \{ MONITOR_ST\.snapshot = snap/, "坏快照不进页面");
+  assert.match(mon, /putBankRows\(rawB\)|putBankRows\(JSON\.parse\(rawB\)\)/,
     "银行披露轨回包也要落状态（v131）");
-  assert.ok(!/fetch\(WEBANK_QUOTA_URL|fetch\(.*webank.*no_auth/.test(app),
+  assert.ok(!/fetch\(WEBANK_QUOTA_URL|fetch\(.*webank.*no_auth/.test(mon),
     "网页层绝不直连微众（无 CORS），抓数归 Java 前台服务");
-  assert.match(app, /nativeMonitor\("monitor-status"\)/);
-  assert.match(app, /nativeMonitor\("monitor-refresh", cfg\)/,
+  assert.match(mon, /nativeMonitor\("monitor-status"\)/);
+  assert.match(mon, /nativeMonitor\("monitor-refresh", cfg\)/,
     "v131：刷新带配置下发，Java 现场跑银行披露轨");
-  assert.match(app, /validateMonitorStatus\(r\)/, "服务状态回包必须过整包校验");
-  assert.match(app, /validateBankRows\(/, "银行轨回包必须过整包校验（v131）");
-  assert.match(app, /nativeMonitor\("monitor-start", cfg\)/);
-  assert.match(app, /nativeMonitor\("monitor-stop"\)/);
-  assert.match(app, /window\.NativeNav\.fetch\(id, JSON\.stringify\(cfg \? \{ mode, cfg \} : \{ mode \}\)\)/,
+  assert.match(mon, /validateMonitorStatus\(r\)/, "服务状态回包必须过整包校验");
+  assert.match(mon, /validateBankRows\(/, "银行轨回包必须过整包校验（v131）");
+  assert.match(mon, /nativeMonitor\("monitor-start", cfg\)/);
+  assert.match(mon, /nativeMonitor\("monitor-stop"\)/);
+  assert.match(mon, /window\.NativeNav\.fetch\(id, JSON\.stringify\(cfg \? \{ mode, cfg \} : \{ mode \}\)\)/,
     "控制面必须走通用 NativeNav.fetch 透传（零新增桥出口）");
-  assert.match(app, /网页版没有后台服务，实时监控与通知只在 App 内可用/, "网页端不假装能后台常驻");
-  assert.match(app, /if \(!cfg\.watch\.length && !cfg\.bankWatch\.length\) \{ toast\("先在「关注的产品」里勾选至少一只/,
+  assert.match(mon, /网页版没有后台服务，实时监控与通知只在 App 内可用/, "网页端不假装能后台常驻");
+  assert.match(mon, /if \(!cfg\.watch\.length && !cfg\.bankWatch\.length\) \{ toast\("先在「关注的产品」里勾选至少一只/,
     "两轨都没关注产品不许启动空跑的服务");
-  assert.match(app, /monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/,
+  assert.match(mon, /monitorRows\(pool, MONITOR_ST\.snapshot, cfg\.watch, cfg\.bankWatch, MONITOR_ST\.bankRows\)/,
     "关注清单来自产品页全部产品按轨分流，不是第三方池");
-  assert.match(app, /function monitorPoolProducts\(\)/, "监控池 = 产品页全部产品（v131）");
+  assert.match(mon, /function monitorPoolProducts\(\)/, "监控池 = 产品页全部产品（v131）");
   assert.match(app, /monitorStart, monitorStop, monitorRefresh, monitorCfgSave,/);
   assert.match(app, /monitorWatchOne, monitorWatchAll, monitorWatchNone,/);
-  assert.match(app, /if \(MONITOR_ST\.status && MONITOR_ST\.status\.running\) nativeMonitor\("monitor-start", cfg\)/,
+  assert.match(mon, /if \(MONITOR_ST\.status && MONITOR_ST\.status\.running\) nativeMonitor\("monitor-start", cfg\)/,
     "服务在跑时改配置要静默下发，不重启服务");
   /* v129：阶段 1 连通性自检（POST 裸数组）整块下线，页面只渲染正式监控 */
-  const rm = app.match(/function renderMonitor\(\) \{[\s\S]*?\n\}/)[0];
+  const rm = mon.match(/function renderMonitor\(\) \{[\s\S]*?\n\}/)[0];
   assert.match(rm, /renderMonitorMain\(\);/);
   assert.ok(!/renderMonitorProbe|quotaProbe/.test(rm), "自检渲染不该再挂在主干上");
 });
