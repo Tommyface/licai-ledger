@@ -11,7 +11,9 @@ import assert from "node:assert/strict";
 import { read } from "./support/web-source.mjs";
 import { b64u, ub64, bkDerive, bkEncrypt, bkDecrypt, BK_MAGIC, BK_ITER } from "../js/domain/backup-crypto.js";
 
-const app = read("app.js");
+/* B10-EXT-W2：备份流程已迁到 js/domain/backup-flow.js。
+   接线断言原本读 app.js 全文切函数；改为 app.js + 备份模块拼接，匹配式一字不改。 */
+const app = read("app.js") + "\n" + read("js/domain/backup-flow.js");
 const html = read("index.html");
 
 /* ---------- 1. 加密内核真跑 ---------- */

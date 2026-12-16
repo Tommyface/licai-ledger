@@ -8,4 +8,7 @@ interface Window {
   __llmChunk?: any;
   __llmDone?: any;
   __llmCfg?: any;
+  /* B10-EXT-W2：备份回话回调（bkCall 内动态赋值） */
+  __bkDone?: any;
+  __bkLlmDone?: any;
 }

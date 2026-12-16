@@ -27,11 +27,14 @@ const FILES = {
   "svg-chart": "js/ui/svg-chart.js",
   "app-update": "js/domain/app-update.js",
   "gh-proxy": "js/core/gh-proxy.js",
+  "auth-keys": "js/core/auth-keys.js",
+  "backup-flow": "js/domain/backup-flow.js",
   "llm-ui": "js/domain/llm-ui.js",
 };
 const PENDING = new Set([
   "js/ui/sheet.js", "js/ui/monthly-report.js", "js/domain/backup-crypto.js",
   "js/domain/yield-calc.js", "js/ui/svg-chart.js", "js/domain/app-update.js", "js/core/gh-proxy.js", "js/domain/llm-ui.js",
+  "js/domain/backup-flow.js",
 ]);
 
 /** 逻辑名 → 真实文件路径（过渡期新模块未落地时回退 app.js） */
@@ -61,6 +64,10 @@ const FN_OWNER = {
   saveUpd: "app-update", maybeAutoUpdCheck: "app-update",
   /* B10-T4：GitHub 请求代理 */
   ghReq: "gh-proxy", ghBridge: "gh-proxy", ghAvailable: "gh-proxy",
+  /* B10-EXT-W2：备份流程 */
+  bkBridge: "backup-flow", bkCall: "backup-flow", bkFetchSlots: "backup-flow",
+  bkRestoreSlots: "backup-flow", bkCollectWeb: "backup-flow",
+  exportFullBackup: "backup-flow", importFullBackup: "backup-flow",
   /* B10-EXT-W1：LLM 整簇 */
   llmBridge: "llm-ui", llmReadCfg: "llm-ui", llmSaveCfg: "llm-ui",
   llmResultHtml: "llm-ui", llmCancel: "llm-ui", llmChunkHandler: "llm-ui",

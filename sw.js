@@ -38,7 +38,9 @@ const SHELL = ["./", "./index.html", "./app.js", "./manifest.json", "./icon-192.
   /* B10-EXT-W1：LLM 整簇 */
   "./js/domain/llm-ui.js",
   /* B10-EXT-W3：登录态键单一真源 */
-  "./js/core/auth-keys.js"];
+  "./js/core/auth-keys.js",
+  /* B10-EXT-W2：备份流程 */
+  "./js/domain/backup-flow.js"];
 
 self.addEventListener("install", e => {
   /* 预缓存外壳。这里不能用 cache.addAll(SHELL)：

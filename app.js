@@ -82,6 +82,8 @@ import { ghReq, ghAvailable, ghDoneHandler, _ghDone, setGhDeps } from "./js/core
 import { llmBridge, llmCancel } from "./js/domain/llm-ui.js";
 /* B10-EXT-W3：登录态键提成单一真源（秒讯/账本/备份三处共用）。 */
 import { AIX_LS, AIX_LEGACY_TOKEN, LGM_LS, LGM_LEGACY_COOKIE } from "./js/core/auth-keys.js";
+/* B10-EXT-W2：备份流程已迁到 backup-flow.js；app.js 侧在 init 里注入 app 层依赖。 */
+import { exportFullBackup, importFullBackup, setBackupDeps } from "./js/domain/backup-flow.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -5057,135 +5059,6 @@ function clearAll() {
 }
 
 
-/* App 加密槽桥：判「方法在不在」，与 gh 桥同一口径。
-   出口归属遵守 OWNERS 表：SYNC/LEDGERME/AIXHUB 三槽走 NavBridge.__bkDone，
-   LLM 槽走 LlmBridge.__bkLlmDone —— 旧壳可能只有其一，逐槽如实降级。 */
-function bkBridge() {
-  try { return !!(window.NativeNav && typeof window.NativeNav.backupSecrets === "function"); }
-  catch (e) { return false; }
-}
-function llmBkBridge() {
-  try { const b = llmBridge(); return !!(b && typeof b.backupLlmSecret === "function"); }
-  catch (e) { return false; }
-}
-function bkCall(fn, args, onDone) {
-  const id = "bk" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const t = setTimeout(() => { try { delete window.__bkDone; delete window.__bkLlmDone; } catch (e) { } onDone(null); }, 8000);
-  window.__bkDone = window.__bkLlmDone = function (rid, res) {
-    if (rid !== id) return;
-    clearTimeout(t);
-    try { delete window.__bkDone; delete window.__bkLlmDone; } catch (e) { }
-    onDone(res || null);
-  };
-  try { fn(id, ...args); }
-  catch (e) { clearTimeout(t); try { delete window.__bkDone; delete window.__bkLlmDone; } catch (e2) { } onDone(null); }
-}
-/* 导出：两桥拼装四槽（LLM 槽拿不到就缺着，由调用方如实提示） */
-async function bkFetchSlots() {
-  if (!bkBridge()) return null;
-  const r = await new Promise(res => bkCall(window.NativeNav.backupSecrets, [], res));
-  if (!r || !r.ok) return null;
-  const out = Object.assign({}, r.secrets || {});
-  return out;
-}
-/* 回填：两桥分发，返回实际写入槽数 */
-async function bkRestoreSlots(slots) {
-  let n = 0;
-  if (bkBridge()) {
-    const r = await new Promise(res => bkCall(window.NativeNav.restoreSecrets,
-      [JSON.stringify({ sync: slots.sync || "", ledgerme: slots.ledgerme || "", aixhub: slots.aixhub || "" })], res));
-    if (r && r.ok) n += r.restored || 0;
-  }
-  return n;
-}
-
-/* Web 层收集/写回：账本、同步配置、状态键、两套登录态；
-   不备份 bdCols（列缓存）与 nativeFetchAt（时间戳）—— 可再生信息不进备份 */
-function bkCollectWeb() {
-  const grab = keys => Object.fromEntries(Object.values(keys).map(k => [k, localStorage.getItem(k) || ""]));
-  return {
-    data: localStorage.getItem(LS_DATA) || "",
-    sync: localStorage.getItem(LS_SYNC) || "",
-    st: localStorage.getItem(LS_ST) || "",
-    notify: localStorage.getItem(LS_NOTIFY) || "",
-    manual: localStorage.getItem(LS_MANUAL) || "",
-    upd: localStorage.getItem(LS_UPD) || "",
-    aix: grab(AIX_LS),
-    lgm: grab(LGM_LS)
-  };
-}
-
-async function exportFullBackup() {
-  const p1 = prompt("设置备份口令（至少 8 位；口令不存任何地方，忘了就解不开）：");
-  if (p1 == null) return;
-  if (p1.length < 8) return toast("口令至少 8 位", 3200);
-  const p2 = prompt("再输一遍口令确认：");
-  if (p2 == null) return;
-  if (p1 !== p2) return toast("两次口令不一致，已取消", 3200);
-  toast("正在打包…", 1600);
-  const payload = { web: bkCollectWeb(), meta: { app: APP_VER, ts: new Date().toISOString(), owner: SYNC.owner || "" } };
-  const slots = await bkFetchSlots();
-  if (slots) payload.slots = slots;
-  if (!slots) toast("网页端备份：不含 App 加密区密钥（PAT/模型Key/账本Cookie）", 4200);
-  const container = await bkEncrypt(payload, p1);
-  const blob = new Blob([container], { type: "application/json" });
-  const a = document.createElement("a");
-  a.href = URL.createObjectURL(blob);
-  a.download = `理财台账全量备份_${today()}.licai`;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast(slots ? "已导出全量备份（含密钥，请妥善保管文件与口令）" : "已导出备份（网页层）", 3600);
-}
-
-async function importFullBackup() {
-  const inp = document.createElement("input"); inp.type = "file"; inp.accept = ".licai,.json";
-  inp.onchange = () => {
-    const f = inp.files[0]; if (!f) return;
-    const rd = new FileReader();
-    rd.onload = async () => {
-      try {
-        const pass = prompt("输入备份口令：");
-        if (pass == null || pass === "") return;
-        let payload;
-        try { payload = await bkDecrypt(rd.result, pass); }
-        catch (e) { return toast(e.message, 4200); }
-        const w = payload.web || {};
-        if (!w.data) return toast("备份里没有账本数据，文件异常", 4200);
-        const meta = payload.meta || {};
-        const hasKeys = !!payload.slots;
-        if (!confirm(`备份时间：${(meta.ts || "?").slice(0, 19).replace("T", " ")}\n来源版本：${meta.app || "?"} · owner：${meta.owner || "?"}\n内容：账本 + 同步配置${hasKeys ? " + 全部密钥（PAT/模型Key/Cookie）" : "（不含密钥）"}\n\n导入将覆盖本机现有数据与配置，确定？`)) return;
-        /* owner：备份带的与当前不同时问一句 —— 改名/迁移场景的第一落点 */
-        let owner = "";
-        try { owner = (JSON.parse(w.sync || "{}").owner) || ""; } catch (e) { }
-        if (owner && SYNC.owner && owner !== SYNC.owner) {
-          const useBk = confirm(`备份的同步 owner 是「${owner}」，当前是「${SYNC.owner}」。\n确定=用备份的 owner；取消=保留当前。`);
-          if (!useBk) {
-            try { const o = JSON.parse(w.sync); o.owner = SYNC.owner; w.sync = JSON.stringify(o); } catch (e) { }
-          }
-        }
-        const put = (k, v) => { if (v != null) try { localStorage.setItem(k, v); } catch (e) { } };
-        put(LS_DATA, w.data); put(LS_SYNC, w.sync); put(LS_ST, w.st);
-        put(LS_NOTIFY, w.notify); put(LS_MANUAL, w.manual); put(LS_UPD, w.upd);
-        setUpdState(w.upd);   /* B10-T3：UPD 状态搬进模块，备份恢复后同步一次 */
-        Object.values(AIX_LS).forEach(k => put(k, (w.aix || {})[k] || ""));
-        Object.values(LGM_LS).forEach(k => put(k, (w.lgm || {})[k] || ""));
-        try { DATA = Object.assign({ products: [], trades: [], settings: {} }, JSON.parse(w.data)); } catch (e) { }
-        try { SYNC = Object.assign(SYNC, JSON.parse(w.sync || "{}")); } catch (e) { }
-        try { SYNC_ST = Object.assign(SYNC_ST, JSON.parse(w.st || "{}")); } catch (e) { }
-        applyCalendarConfig(); saveLocal();
-        if (hasKeys) {
-          const n = await bkRestoreSlots(payload.slots);
-          if (n > 0) toast(`密钥已回填 ${n} 项`, 3000);
-          else toast("密钥回填失败，可在设置页手动重配", 3600);
-        }
-        renderHome(); renderTrade(); renderProd(); renderSet();
-        toast("已恢复全量备份" + (hasKeys ? "，建议进设置页点「保存并测试」验证同步" : ""), 4200);
-      } catch (e) { toast("恢复失败：" + e.message, 4200); }
-    };
-    rd.readAsText(f);
-  };
-  inp.click();
-}
 
 /* ============================================================
    启动
@@ -5225,6 +5098,17 @@ Object.assign(window, {
     syncCfgOk: () => syncCfgOk(),
     syncCfgHas: () => syncCfgHas(),
     syncShellOld: () => syncShellOld(),
+  });
+  /* B10-EXT-W2：备份流程反向注入。箭头函数延迟取值，setData/setSync/setSyncSt 显式写回 app.js 的 let。 */
+  setBackupDeps({
+    APP_VER, LS_DATA, LS_SYNC, LS_ST, LS_NOTIFY, LS_MANUAL, LS_UPD,
+    toast: (m, ms) => toast(m, ms), today: () => today(), esc: (v) => esc(v),
+    applyCalendarConfig: () => applyCalendarConfig(), saveLocal: () => saveLocal(),
+    renderHome: () => renderHome(), renderTrade: () => renderTrade(),
+    renderProd: () => renderProd(), renderSet: () => renderSet(),
+    getLlmBridge: () => llmBridge(),
+    getSync: () => SYNC, getSyncSt: () => SYNC_ST,
+    setData: (v) => { DATA = v; }, setSync: (v) => { SYNC = v; }, setSyncSt: (v) => { SYNC_ST = v; },
   });
   installSheetPopstate();   /* 弹层返回手势：监听跟着机制一起装，越早越好（B9-T1） */
   configureMonthlyView({ getData: () => DATA, getUI: () => UI, svgChart });   /* B9-T3：渲染层上下文注入 */
