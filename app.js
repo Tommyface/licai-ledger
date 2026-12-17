@@ -117,9 +117,12 @@ import { monitorCfgLoad, monitorCfgSave, monitorRefresh, monitorStart, monitorSt
 /* 货架排行（产品页）：数据合成/筛选/排序纯函数 + 纯模板渲染层。
    数据以账本净值为准，货架静态索引只做字段增强，销售状态/额度取监控快照，
    缺值一律诚实留「—」。渲染层只吃合成行 + 格式化函数，不碰 DOM。 */
-import { shelfRows, shelfFilter, shelfSort, shelfClassChips, shelfPeriodChips,
-  saleText, quotaText, CLS_LABEL, PERIOD_LABEL } from "./js/domain/shelf-rank.js";
-import { shelfCardsHtml, shelfTableHtml, shelfWatchHtml, TABLE_SORT_KEY } from "./js/ui/shelf-rank-view.js";
+import { shelfFullRows, shelfTakeTopPerGroup, shelfFilter, shelfSort,
+  shelfClassChips, shelfPeriodChips, saleText, quotaText, CLS_LABEL, PERIOD_LABEL } from "./js/domain/shelf-rank.js";
+/* v163：去掉紧凑表格视图，货架排行固定卡片流；TABLE_SORT_KEY 仍用于排序下拉的
+   saleStatus/quota → 合成行字段映射，保留。 */
+import { shelfCardsHtml, shelfWatchHtml, TABLE_SORT_KEY } from "./js/ui/shelf-rank-view.js";
+import { matchProductByCode, shelfFields } from "./js/domain/product-match.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -132,10 +135,13 @@ const LS_NOTIFY = "licai_ledger_notify_v1";
 /* 产品收益表的列模式（"full" / "lean"）只存本机：一台手机一块屏，
    列数合不合得下是各设备自己的事，同步过去反而会把窄屏设备顶成横滑。 */
 const LS_BD = "licai.bdCols";
+/* v163：可折叠卡片的开合状态（交易页我的产品/净值数据、监控页额度说明卡）。
+   只存本机：折叠是各设备的浏览偏好，同步过去没有意义（同 LS_BD 口径）。 */
+const LS_FOLD = "licai.fold.v1";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v162";
+const APP_VER = "v164";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -231,7 +237,7 @@ let UI = { range: "day", groupBy: "inst", calY: 0, calM: 0, selDate: "", activeP
   /* 货架排行（产品页第二个子视图）：维度/分类/搜索/仅在售/隐藏零收益/排序/视图/分页。
      prodTab="board" 看收益对比表，"shelf" 看货架排行；shelfDim="cls" 按形态、"period" 按持有期。 */
   prodTab: "board", shelfDim: "cls", shelfCls: "all", shelfQ: "", shelfOnSale: false,
-  shelfHideZero: false, shelfSort: "a7", shelfAsc: false, shelfView: "cards", shelfPage: 1,
+  shelfHideZero: false, shelfSort: "a7", shelfAsc: false, shelfPage: 1,
   /* 资产月报（v55）：当前查看的月份。0 = 还没打开过，首次打开落到最近一个有收益变动的月份 */
   repY: 0, repM: 0 };
 
@@ -991,7 +997,7 @@ function clearBdSearch() {
 
 /* ---------- 产品页 · 货架排行（P1）----------
    排版学参考项目的「关注卡在上 + 全量排行在下 + 分类chips + 收益突出」，
-   但手机端改成卡片流为主、紧凑表格为辅，浅色主题沿用红涨绿跌。
+   手机端固定卡片流（v163 去掉紧凑表格视图），浅色主题沿用红涨绿跌。
    数据：账本净值出年化/万收，货架459只静态索引出期限/风险/形态，监控快照出状态/额度，
    关注来自 cfg.watch（与监控页同一真源）。所有取数/筛选/排序在 shelf-rank.js，模板在 view 层。 */
 const SHELF_FMT = {
@@ -1000,19 +1006,27 @@ const SHELF_FMT = {
   cls: (v) => cls(v),
   esc: (s) => esc(s),
 };
-/** 账本指标封装：navStats + lastNum，交给 shelfRows 合成 */
+/** 账本指标封装：navStats + lastNum，交给货架合成函数 */
 function shelfMetrics(p) {
   const st = navStats(p);
   return { a7: lastNum(st.a7), a14: lastNum(st.a14), a30: lastNum(st.a30), wan: lastNum(st.wan) };
 }
-/** 合成全量行（每次渲染重算，数据量=账本产品数，与收益表同量级） */
-function shelfAllRows() {
+/** v163②c：全量货架行（459 只，未截断）——关注卡用它，确保关注的产品不被「前20」截掉。 */
+function shelfFullAll() {
   const cfg = monitorCfgLoad();
-  return shelfRows({
+  return shelfFullRows({
     shelf: WEBANK_SHELF, products: DATA.products,
     snapshot: monitorSnapshot(), watch: cfg.watch,
     metrics: shelfMetrics, label: prodLabel,
   });
+}
+/**
+ * v163②c：全量货架排行。骨架=微众货架静态索引 459 只（而非账本自己的产品），
+ * 账本有净值的按 7 日年化打头、其余按索引序补足，每分类取「热门前 20」。
+ * 维度切换（形态/持有期）会改变分桶方式，故每类截断按当前 UI.shelfDim 现算。
+ */
+function shelfAllRows() {
+  return shelfTakeTopPerGroup(shelfFullAll(), UI.shelfDim === "period" ? "period" : "cls", 20);
 }
 const SHELF_PAGE_SIZE = 50;
 function shelfViewState() {
@@ -1028,11 +1042,12 @@ function renderShelf() {
   if (shelfBox) shelfBox.style.display = UI.prodTab === "shelf" ? "" : "none";
   if (UI.prodTab !== "shelf") return;
 
-  const all = shelfAllRows();
-  /* 关注区（区块①）：只放关注的少数 */
-  const watched = all.filter(r => r.watched);
+  /* v163②c：关注卡基于全量行（不被每类前20截断）；排行列表才用截断后的行 */
+  const full = shelfFullAll();
+  const all = shelfTakeTopPerGroup(full, UI.shelfDim === "period" ? "period" : "cls", 20);
+  const watched = full.filter(r => r.watched);
   if ($("shelfWatchCount")) $("shelfWatchCount").textContent = watched.length + " 只";
-  if ($("shelfWatch")) $("shelfWatch").innerHTML = shelfWatchHtml(all, SHELF_FMT);
+  if ($("shelfWatch")) $("shelfWatch").innerHTML = shelfWatchHtml(full, SHELF_FMT);
   /* 状态徽章：监控是否在跑 */
   const st = monitorStatusView();
   if ($("shelfRunBadge")) {
@@ -1055,8 +1070,6 @@ function renderShelf() {
   if ($("shelfOnSale")) $("shelfOnSale").checked = UI.shelfOnSale;
   if ($("shelfHideZero")) $("shelfHideZero").checked = UI.shelfHideZero;
   if ($("shelfSearch") && document.activeElement !== $("shelfSearch")) $("shelfSearch").value = UI.shelfQ;
-  /* 视图切换 */
-  document.querySelectorAll("#shelfViewSwitch button").forEach(b => b.classList.toggle("on", b.dataset.view === UI.shelfView));
   /* 筛选 + 排序 */
   let list = shelfFilter(all, shelfViewState());
   const skey = TABLE_SORT_KEY[UI.shelfSort] || UI.shelfSort;
@@ -1065,13 +1078,27 @@ function renderShelf() {
   /* 分页：先切出当前页 */
   const shown = list.slice(0, UI.shelfPage * SHELF_PAGE_SIZE);
   const more = shown.length < list.length;
-  if ($("shelfList")) {
-    $("shelfList").innerHTML = UI.shelfView === "table"
-      ? shelfTableHtml(shown, SHELF_FMT, UI.shelfSort, UI.shelfAsc)
-      : shelfCardsHtml(shown, SHELF_FMT);
-  }
+  /* v163：固定卡片流渲染（紧凑表格视图已按用户要求下线） */
+  if ($("shelfList")) $("shelfList").innerHTML = shelfCardsHtml(shown, SHELF_FMT);
   if ($("shelfMore")) $("shelfMore").style.display = more ? "" : "none";
   if ($("shelfMoreBtn")) $("shelfMoreBtn").textContent = more ? `加载更多（还有 ${list.length - shown.length} 只）` : "";
+}
+/* v163：可折叠卡片的开合记忆。HTML 里默认折叠的 details 带 data-fold，
+   init 时套用本机上次状态；用户开合时写回。交易记录卡无 data-fold，不受控（保持展开）。 */
+function initFold() {
+  let st = {};
+  try { st = JSON.parse(localStorage.getItem(LS_FOLD) || "{}") || {}; } catch (e) { st = {}; }
+  document.querySelectorAll("details.card[data-fold]").forEach(d => {
+    const key = d.getAttribute("data-fold");
+    if (!key) return;
+    if (st[key] === true) d.open = true;           // 记住了「展开」才打开；缺省=保持 HTML 的折叠态
+    d.addEventListener("toggle", () => {
+      let cur = {};
+      try { cur = JSON.parse(localStorage.getItem(LS_FOLD) || "{}") || {}; } catch (e) { cur = {}; }
+      cur[key] = d.open;
+      try { localStorage.setItem(LS_FOLD, JSON.stringify(cur)); } catch (e) { }
+    });
+  });
 }
 function setProdTab(tab) {
   UI.prodTab = tab;
@@ -1089,7 +1116,6 @@ function setShelfSort(k) {
   else { UI.shelfSort = k; UI.shelfAsc = false; }
   UI.shelfPage = 1; renderShelf();
 }
-function setShelfView(v) { UI.shelfView = v; renderShelf(); }
 function shelfMore() { UI.shelfPage++; renderShelf(); }
 /** 关注切换：复用监控页的 monitorWatchOne（与 cfg.watch 同一真源），再刷新排行 */
 function shelfToggleWatch(code) {
@@ -1477,7 +1503,7 @@ function prodForm(pid) {
       ② <b>产品代码</b> — 云端抓净值的依据（北银如 <code>YJ01251204A</code>，华夏如 <code>208212400701</code>，信银如 <code>AF251387C</code>，南银如 <code>NYYW000016</code>，民生如 <code>FBAG65601C</code>，徽银如 <code>PNHY260395A</code>）。信银要填<b>完整的份额代码</b>（含末位份额字母），去掉末位字母查不到；徽银同理，漏了字母只能按前缀猜，多个份额时会要求补全。
     </div>
     <div class="field"><label>① 产品登记编码</label>
-      <div class="actin"><input id="pCode" placeholder="如 Z7008926000006" value="${esc(regCodeOf(p))}"><button class="btn pri" onclick="queryProduct()">查询</button></div>
+      <div class="actin"><input id="pCode" placeholder="如 Z7008926000006" value="${esc(regCodeOf(p))}" oninput="tryMatchFill()"><button class="btn pri" onclick="queryProduct()">查询</button></div>
       <div class="tip">中国理财网信披平台的登记编码，形如 Z / C 开头${p && regCodeFromCloud(p)
         ? '；<b>这一条现在显示的是云端抓取时认的那个编码</b>，保存后才会写进本机这一栏（不对的话请直接改）' : ""}</div>
     </div>
@@ -1565,6 +1591,73 @@ function benchFormTip(p) {
 }
 function openProd() { prodForm(""); }
 function editProd(pid) { prodForm(pid); }
+/**
+ * v163②c+④ / v164③：从「全量货架排行」点账本外产品 → 打开添加表单，预填产品代码，
+ * 并把命中的货架静态记录暂存到 UI.shelfStaged；保存时由 saveProduct 落进产品结构。
+ * 这是需求③「主要从微众购买」最直接的入口——货架里的产品直接带静态字段进来。
+ * 预填后触发 onProdCodeInput，让机构识别 + 编码匹配当场跑一遍。
+ */
+function addFromShelf(code) {
+  const c = String(code || "").trim();
+  const m = c ? matchShelf(WEBANK_SHELF, c) : { hit: false };
+  UI.shelfStaged = m.hit ? { code: m.code, rec: m.rec } : null;
+  prodForm("");
+  const prodEl = $("pProd"), nameEl = $("pName"), instEl = $("pInst");
+  if (prodEl) prodEl.value = c;
+  if (m.hit) {
+    const rec = m.rec;
+    if (nameEl && !nameEl.value) nameEl.value = String(rec.product_name || "");
+    if (instEl && !instEl.value) instEl.value = String(rec.bank_name || rec.bank_short_name || "");
+  }
+  onProdCodeInput();
+}
+/**
+ * v164 需求③（恢复）+④：添加产品以【微众货架】为主匹配源。
+ * 优先级：登记编码→本机档案；产品代码→微众货架（主渠道）→本机档案兜底。
+ * 命中则只回填「当前为空」的表单字段（不覆盖用户已填），tip 明示来源；
+ * 命中货架把静态记录暂存 UI.shelfStaged，供 saveProduct 落进产品结构（需求②）。
+ * 货架未命中时如实提示「将走本机档案/云端抓取补齐」——即需求③的「没有的再抓取」；
+ * 净值只能靠云端抓取（货架仅静态字段），故抓取链照常保留，不因命中货架而跳过。
+ */
+function tryMatchFill() {
+  const tip = $("pProdTip");
+  if (!tip) return;
+  const regCode = ($("pCode") && $("pCode").value || "").trim();
+  const prodCode = ($("pProd") && $("pProd").value || "").trim();
+  if (!regCode && !prodCode) return;
+  const hit = matchProductByCode({ regCode, prodCode }, DATA.products, WEBANK_SHELF);
+  const fill = (id, val) => {
+    const el = $(id);
+    if (el && !String(el.value || "").trim() && val) el.value = String(val);
+  };
+  if (!hit.hit) {
+    UI.shelfStaged = null;
+    /* 需求③「没有的再抓取」：货架+本机都没命中，明示接下来的补齐路径 */
+    const how = prodCode ? "本机档案与云端抓取" : "云端抓取";
+    tip.innerHTML += `<div class="tip">微众货架未收录，将按${how}补齐字段（净值始终以抓取为准）</div>`;
+    return;
+  }
+  let src = "";
+  if (hit.source === "local-reg" || hit.source === "local-code") {
+    const p = hit.product;
+    fill("pName", p.name); fill("pInst", p.inst);
+    fill("pProd", p.prodCode); fill("pCode", p.regCode || p.code);
+    src = hit.source === "local-reg" ? "本机已有产品（登记编码）" : "本机已有产品（产品代码，货架未收录）";
+    UI.shelfStaged = null;
+  } else if (hit.source === "shelf") {
+    const f = hit.fields || {};
+    const filled = [];
+    if (f.name) filled.push("名称");
+    if (f.bankName || f.bankShort) filled.push("机构");
+    fill("pName", f.name); fill("pInst", f.bankName || f.bankShort);
+    UI.shelfStaged = { code: f.code, rec: hit.rec };
+    const agents = (f.agents || []).map(a => a.name).join(" · ");
+    src = "微众货架（你的主要购买渠道，静态字段已回填"
+      + (filled.length ? "：" + filled.join("/") : "") + "）"
+      + (agents ? ` · 代销行：${esc(agents)}` : "");
+  }
+  if (src) tip.innerHTML += `<div class="tip" style="color:var(--ok,#187)">✓ 自动匹配：${src}${hit.by === "regCode" ? "，已按登记编码优先" : ""}</div>`;
+}
 /* 产品代码输入时的实时机构识别提示 */
 function onProdCodeInput() {
   const el = $("pProd"), tip = $("pProdTip");
@@ -1593,6 +1686,8 @@ function onProdCodeInput() {
      用 innerHTML 追加，避免覆盖上面的识别结论；未命中返回空串，什么都不加。 */
   const hint = webankHintHtml(code);
   if (hint) tip.innerHTML += hint;
+  /* v163④：编码自动匹配（本机档案 + 货架），只填空字段、来源在 tip 明示 */
+  tryMatchFill();
 }
 async function queryProduct() {
   const code = ($("pCode").value || "").trim();
@@ -1688,6 +1783,18 @@ function saveProduct(pid) {
      行为与删字段一致。反过来从没配过规则的设备（无此字段）仍会保留云端规则。 */
   if (buyRule) target.buyRule = buyRule;
   else target.buyRule = {};
+  /* v163 需求②：命中微众货架时把静态字段（含 agents 代销行=微众银行代销哪个银行）
+     落进产品结构 shelf 字段，供货架排行/详情复用，避免二次匹配。仅当暂存的命中码
+     与本次落库的产品代码一致时才写，防止改码后错配；未命中则清掉旧 shelf 避免陈旧。 */
+  const staged = UI.shelfStaged;
+  if (staged && staged.rec && String(patch.prodCode || "").trim().toUpperCase() === String(staged.code || "").trim().toUpperCase()) {
+    target.shelf = shelfFields(staged.rec, staged.code);
+  } else if (!target.shelf && target.prodCode) {
+    /* 编辑未走货架匹配但填了产品代码：尝试按当前代码补齐 shelf（不覆盖已有） */
+    const sm = matchShelf(WEBANK_SHELF, target.prodCode);
+    if (sm.hit) target.shelf = shelfFields(sm.rec, sm.code);
+  }
+  UI.shelfStaged = null;
   /* 规模这一栏：判据全在 disc.js 的 setManualAssetValue（只收元、留空只撤手工那一折）。
      放在 fetchStatus 之前，让后面的提示看到的就是刚落账的状态。 */
   const avEl = $("pAsset");
@@ -3194,12 +3301,13 @@ function clearAll() {
 Object.assign(window, {
   addNav, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll, syncWebAssets,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
+  addFromShelf, tryMatchFill,
   exportFullBackup, go, importFullBackup, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,
   monitorWatchOne, monitorWatchAll, monitorWatchNone,
-  setProdTab, setShelfDim, setShelfCls, setShelfSort, setShelfView, shelfToggleWatch, shelfRefresh,
+  setProdTab, setShelfDim, setShelfCls, setShelfSort, shelfToggleWatch, shelfRefresh,
   onShelfSearch, clearShelfSearch, toggleShelfOnSale, toggleShelfHideZero, shelfMore,
   saveProduct, saveSyncCfg, saveTrade, setBdInst, setBdSort, setDetInst, setDetSort, setDetTab, setGroup, setProdOv, setRepMonth,
   setProdRange, setRange, setNotifyQuiet, setNotifyThresh, setNotifyThreshVal, clearNotifyMuted, syncPull, syncPush, toggleBdCols, toggleHide, toggleNotify, triggerFetch
@@ -3275,6 +3383,7 @@ Object.assign(window, {
     getRulesQuotes: () => RULES_QUOTES,
   });
   loadLocal();
+  initFold();              /* v163：套用本机折叠状态（我的产品/净值数据/额度说明卡） */
   applyCalendarConfig();   /* 先合并云端日历（settings.tradeCal），再渲染任何日期 */
   loadNotify();
   /* 启动即做一次数据迁移：销售代码→产品代码、重复产品合并 */

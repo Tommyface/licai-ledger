@@ -31,17 +31,26 @@ export function shelfCardsHtml(rows, fmt) {
     const star = r.watched ? "★" : "☆";
     const tags = [r.inst, r.periodText, r.riskText].filter(Boolean).map(t => esc(String(t))).join(" · ");
     const num = (v, key) => `<div class="shelf-num"><span class="k">${key}</span><b class="${v === null ? "muted" : cls(v)}">${key === "万收" ? wan(v) : pct(v)}</b></div>`;
+    /* v163②c：账本内产品进详情看曲线；账本外（全量货架）产品没有净值曲线，
+       点名字/曲线改为「添加」——预填产品代码走编码匹配，避免 openProdDetail 死链。 */
+    /* 字面量形式写 onclick 属性：内联桥的静态扫描（handlers.test）据此核对 window 挂载。 */
+    const nameAttr = r.inLedger
+      ? `onclick="openProdDetail('${esc(r.id)}')"`
+      : `onclick="addFromShelf('${esc(r.prodCode)}')"`;
+    const curveAttr = nameAttr;
+    const openTitle = r.inLedger ? esc(r.name) : "未在账本中 · 点此添加";
+    const curveLabel = r.inLedger ? "曲线 ›" : "＋添加";
     return `<div class="shelf-card">`
       + `<div class="shelf-hd">`
       + `<button class="shelf-star ${r.watched ? "on" : ""}" title="${r.watched ? "取消关注" : "加入关注"}" onclick="shelfToggleWatch('${esc(r.prodCode)}')">${star}</button>`
-      + `<button class="link shelf-nm" title="${esc(r.name)}" onclick="openProdDetail('${esc(r.id)}')">${esc(r.name)}</button>`
+      + `<button class="link shelf-nm" title="${openTitle}" ${nameAttr}>${esc(r.name)}</button>`
       + `</div>`
-      + `<div class="shelf-sub">${tags || "未上货架 · 无静态信息"}</div>`
+      + `<div class="shelf-sub">${tags || "未上货架 · 无静态信息"}${r.inLedger ? "" : " · <span class='muted'>全量货架</span>"}</div>`
       + `<div class="shelf-nums">`
       + num(r.a30, "近1月") + num(r.a7, "7日年化") + num(r.a14, "14日年化") + num(r.wan, "万收")
       + `</div>`
       + `<div class="shelf-ft">${statusBadge(r, esc)}<span class="shelf-quota">${esc(r.quotaText)}</span>`
-      + `<button class="link shelf-curve" onclick="openProdDetail('${esc(r.id)}')">曲线 ›</button></div>`
+      + `<button class="link shelf-curve" ${curveAttr}>${curveLabel}</button></div>`
       + `</div>`;
   }).join("");
 }
@@ -78,8 +87,11 @@ export function shelfWatchHtml(rows, fmt) {
   if (!rows.length) return `<div class="muted" style="font-size:12px">还没有关注的产品。在下方排行里点 ☆ 加入关注。</div>`;
   const { pct, wan, cls, esc } = fmt;
   return rows.filter(r => r.watched).slice(0, 12).map(r => {
+    const nameAttr = r.inLedger
+      ? `onclick="openProdDetail('${esc(r.id)}')"`
+      : `onclick="addFromShelf('${esc(r.prodCode)}')"`;
     return `<div class="shelf-wrow">`
-      + `<button class="link shelf-nm" title="${esc(r.name)}" onclick="openProdDetail('${esc(r.id)}')">${esc(r.name)}</button>`
+      + `<button class="link shelf-nm" title="${esc(r.name)}" ${nameAttr}>${esc(r.name)}</button>`
       + `<div class="shelf-wmetrics">`
       + `<span>7日 <b class="${r.a7 === null ? "muted" : cls(r.a7)}">${pct(r.a7)}</b></span>`
       + `<span>万收 <b class="${r.wan === null ? "muted" : cls(r.wan)}">${wan(r.wan)}</b></span>`

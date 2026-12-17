@@ -16,13 +16,13 @@ const fmt = {
 const rows = [
   { id: "p1", name: "诚享7天34号A", prodCode: "A001", inst: "交银理财", periodText: "7天", riskText: "风险1",
     a7: 0.1097, a14: 0.0617, a30: 0.0734, wan: 3.0, hasSnap: true, saleStatus: "13", statusText: "已售罄",
-    quotaText: "0 元", watched: true },
+    quotaText: "0 元", watched: true, inLedger: true },
   { id: "p2", name: "灵动利57号", prodCode: "A002", inst: "交银理财", periodText: "", riskText: "",
     a7: null, a14: null, a30: null, wan: null, hasSnap: true, saleStatus: "12", statusText: "在售·可购买",
-    quotaText: "60万", watched: false },
+    quotaText: "60万", watched: false, inLedger: true },
   { id: "p3", name: "未上货架", prodCode: "", inst: "", periodText: "", riskText: "",
     a7: null, a14: null, a30: null, wan: null, hasSnap: false, saleStatus: "", statusText: "App 内可查",
-    quotaText: "—", watched: false },
+    quotaText: "—", watched: false, inLedger: true },
 ];
 
 test("shelfCardsHtml：三行结构、关注星、曲线入口、缺值—、售罄/无快照如实标", () => {
@@ -41,6 +41,15 @@ test("shelfCardsHtml：产品名走转义，XSS 不漏", () => {
   const h = shelfCardsHtml(evil, fmt);
   assert.ok(!h.includes("<img"), "裸标签不许进 HTML");
   assert.ok(h.includes("&lt;img"), "已转义");
+});
+
+test("v163②c：账本外产品走 addFromShelf 添加入口（非死链 openProdDetail）", () => {
+  const outside = [{ ...rows[0], id: "shelf:S003", prodCode: "S003", inLedger: false }];
+  const h = shelfCardsHtml(outside, fmt);
+  assert.ok(h.includes("addFromShelf('S003')"), "账外产品点名字/曲线 = 添加（预填代码）");
+  assert.ok(!h.includes("openProdDetail('shelf:S003')"), "账外产品不进详情（无净值曲线，避免死链）");
+  assert.ok(h.includes("＋添加"), "曲线位改显示＋添加");
+  assert.ok(h.includes("全量货架"), "账外产品明确标注来源");
 });
 
 test("shelfTableHtml：两档表头、排序角标、sticky 首列类名、缺值—", () => {

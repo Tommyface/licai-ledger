@@ -947,7 +947,7 @@ test("v68 收益明细：分组行万收的分母是已确认份额，不是市�
     "title 里的口径说明没了：这一屏的数字必须带着自己的算法");
 });
 
-test("v68 措辞对账：看板列名与设置里的「口径说明」不许再提摊平", () => {
+test("v163/v68 措辞对账：看板列名不许再提摊平，「口径说明」常驻卡已下线", () => {
   /* 「摊平」这三个字现在只许出现在「不按自然日摊平」这一句里 ——
      单独禁掉整个词会把否定句也判死，那等于没在测口径。 */
   const flatOnlyNegated = (txt, where) => {
@@ -963,12 +963,11 @@ test("v68 措辞对账：看板列名与设置里的「口径说明」不许再�
   assert.ok(/整段累计/.test(txt), "看板列名要与新口径一致（乘回份额 = 当日盈亏）");
   flatOnlyNegated(txt, "board.js 的 wan 列");
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-  const at = html.indexOf("口径说明");
-  assert.ok(at >= 0, "设置页的「口径说明」那一节没了");
-  const sec = html.slice(at, at + 6000);
-  assert.ok(!/÷\s*间隔自然日数|除以间隔/.test(sec), "设置页的口径说明还在教旧算法");
-  assert.ok(/整段累计/.test(sec), "设置页要写「今 − 上一披露日 × 10000 · 整段累计」");
-  flatOnlyNegated(sec, "index.html 的口径说明");
+  /* v163：产品页「口径说明」常驻卡按用户要求删除——不再有 <h2>口径说明</h2> 卡；
+     列口径仍由表头 title（BOARD_COLS，上面已对账）与详情页承载。
+     index.html 里只剩注释提到这个词（下线说明），正文不得再有该卡。 */
+  assert.ok(!/<h2>口径说明<\/h2>/.test(html), "产品页「口径说明」常驻卡应已删除");
+  assert.ok(/整段累计/.test(txt), "看板 wan 列仍要写「整段累计」口径");
 });
 
 test("秒讯：会员到期不再本地跳过，抓不到才提示；也不再每次打开弹状态 toast", () => {

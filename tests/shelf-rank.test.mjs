@@ -6,7 +6,7 @@
      ③ 排序把「—」顶到最前会让人以为那只收益最高 —— 无值恒排最后。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { saleText, quotaText, shelfCls, periodBucket, shelfRows,
+import { saleText, quotaText, shelfCls, periodBucket, shelfRows, shelfFullRows, shelfTakeTopPerGroup,
   shelfClassChips, shelfPeriodChips, shelfFilter, shelfSort,
   CLS_LABEL, PERIOD_LABEL } from "../js/domain/shelf-rank.js";
 
@@ -155,4 +155,48 @@ test("shelfSort：有值按方向排，无值恒最后且不翻转", () => {
   /* 同值/全无值时按名字稳定排序，不抖 */
   const allNull = shelfSort(rows, "a7", false).filter(r => r.a7 === null);
   assert.deepEqual(allNull.map(r => r.name), [...allNull.map(r => r.name)].sort((a, b) => a.localeCompare(b, "zh-CN")));
+});
+
+/* ---- v163②c：全量货架行 + 每分类热门前20 ---- */
+test("shelfFullRows：以货架索引为骨架（含账本外产品），收益只从账本来、缺则—", () => {
+  const rows = shelfFullRows({ shelf, products, snapshot, watch: ["A001"], metrics, label });
+  assert.equal(rows.length, 3, "骨架=货架索引3只，不是账本3只（账本含未上货架的 ZZZ999）");
+  const codes = rows.map(r => r.prodCode).sort();
+  assert.deepEqual(codes, ["A001", "A002", "A003"], "三只货架产品都在，账本外产品不在");
+  const a1 = rows.find(r => r.prodCode === "A001");
+  assert.equal(a1.inLedger, true, "账本内产品 inLedger=true");
+  assert.equal(a1.name, "诚享7天34号A", "账本内产品名用账本 label");
+  assert.equal(a1.a7, 0.1097, "A001 在账本且有净值 → 收益从账本来（0.1097）");
+  const a3 = rows.find(r => r.prodCode === "A003");
+  assert.equal(a3.inLedger, false, "账本外产品 inLedger=false");
+  assert.ok(a3.id.startsWith("shelf:"), "账本外产品 id 用 shelf: 前缀（渲染层改添加入口）");
+  assert.equal(a3.a7, null, "账本外一律无收益，绝不臆造");
+  assert.equal(a1.watched, true, "关注命中 A001");
+  const a2 = rows.find(r => r.prodCode === "A002");
+  assert.equal(a2.statusText, "在售·可购买", "快照状态叠加");
+});
+
+test("shelfTakeTopPerGroup：每类有净值的按 a7 降序在前、无净值按索引序补足", () => {
+  /* 构造一个货架：同类 4 只，其中 2 只账本有净值 */
+  const s = { byCode: {
+    X1: { product_name: "无净值1", days_of_product_period: 7, plus_flag: 0, fix_plus_prod_flag: "0" },
+    X2: { product_name: "有净值低", days_of_product_period: 7, plus_flag: 0, fix_plus_prod_flag: "0" },
+    X3: { product_name: "无净值2", days_of_product_period: 7, plus_flag: 0, fix_plus_prod_flag: "0" },
+    X4: { product_name: "有净值高", days_of_product_period: 7, plus_flag: 0, fix_plus_prod_flag: "0" },
+  } };
+  const ps = [
+    { id: "x2", prodCode: "X2", name: "有净值低" },
+    { id: "x4", prodCode: "X4", name: "有净值高" },
+  ];
+  const m = (p) => ({ a7: p.id === "x4" ? 0.09 : 0.02, a14: null, a30: null, wan: null });
+  const full = shelfFullRows({ shelf: s, products: ps, snapshot: null, watch: [], metrics: m, label: p => p.name });
+  const top = shelfTakeTopPerGroup(full, "cls", 20);
+  assert.equal(top.length, 4);
+  assert.equal(top[0].prodCode, "X4", "有净值且 a7 最高打头");
+  assert.equal(top[1].prodCode, "X2", "有净值的次之");
+  assert.deepEqual(top.slice(2).map(r => r.prodCode), ["X1", "X3"], "无净值按货架索引序补足");
+  /* perGroup 截断：每类只留前 2 */
+  const top2 = shelfTakeTopPerGroup(full, "cls", 2);
+  assert.equal(top2.length, 2, "每类热门前2");
+  assert.deepEqual(top2.map(r => r.prodCode), ["X4", "X2"], "截断点只留有净值的两只");
 });

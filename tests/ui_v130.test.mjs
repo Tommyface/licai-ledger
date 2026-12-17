@@ -1,6 +1,6 @@
 /* v130 五项 UI/功能需求的专项回归：
      node --test tests/ui_v130.test.mjs
-   1) 交易页「我的产品 / 净值数据 / 交易记录」三卡可折叠（details 默认展开）；
+   1) 交易页「我的产品 / 净值数据 / 交易记录」三卡可折叠（v163：前两卡默认折叠、交易记录展开）；
    2) 设置页「新净值提醒」可折叠 + App 内改走原生系统通知（不再弹「此环境不支持通知」）；
    3) 首页监控入口移除（底部第 5 tab 是常驻入口；quota.test.mjs 也钉了反向）；
    4) 首页入口 slim 紧凑的样式保留（债市入口与相关断言已随 B5 下线）。
@@ -18,15 +18,23 @@ const html = read("index.html");
 
 const seg = (from, to) => html.slice(html.indexOf(from), html.indexOf(to));
 
-test("v130-1 交易页三卡折叠：details 默认展开、summary 带标题、按钮不触发折叠", () => {
+test("v130-1 交易页三卡折叠：v163 前两卡默认折叠、交易记录展开、summary 带标题、按钮不触发折叠", () => {
   const trade = seg('id="pg-trade"', 'id="pg-prod"');
-  const d = trade.match(/<details class="card" open>[\s\S]*?<\/details>/g) || [];
+  const d = trade.match(/<details class="card"(?: open)?(?: data-fold="[^"]+")?>[\s\S]*?<\/details>/g) || [];
   assert.equal(d.length, 3, `交易页折叠卡应有 3 张（实际 ${d.length}）`);
   for (const name of ["我的产品", "净值数据", "交易记录"]) {
     const card = d.find(x => x.includes(`<h2>${name}</h2>`));
     assert.ok(card, `折叠卡缺「${name}」`);
     assert.ok(card.includes("<summary"), `「${name}」没包 summary`);
   }
+  /* v163：我的产品/净值数据默认折叠（无 open、带 data-fold），交易记录保持展开 */
+  for (const [name, foldKey] of [["我的产品", "prod"], ["净值数据", "nav"]]) {
+    const card = d.find(x => x.includes(`<h2>${name}</h2>`));
+    assert.ok(!/^<details class="card" open/.test(card), `「${name}」应默认折叠`);
+    assert.ok(card.includes(`data-fold="${foldKey}"`), `「${name}」缺折叠记忆挂点`);
+  }
+  const tradeCard = d.find(x => x.includes("<h2>交易记录</h2>"));
+  assert.match(tradeCard, /^<details class="card" open/, "交易记录应保持展开");
   /* 挂点照旧：折叠不影响 renderProd/renderNav/renderTrade 的写入目标 */
   for (const id of ["prodList", "navList", "tradeList", "realList"]) {
     assert.ok(trade.includes(`id="${id}"`), `挂点 #${id} 丢了`);
@@ -41,6 +49,16 @@ test("v130-1 交易页三卡折叠：details 默认展开、summary 带标题、
     "已实现收益卡不该被折叠");
   /* summary 的浏览器默认 marker 在 CSS 里关掉 */
   assert.match(html, /details\.card > summary\{list-style:none/, "缺 summary marker 关闭样式");
+  /* v163：监控页「额度实时监控」说明卡也默认折叠、带记忆挂点 */
+  const monAt = html.indexOf('id="pg-monitor"');
+  const mon = html.slice(monAt, html.indexOf('class="tabbar"', monAt));
+  const intro = mon.match(/<details class="card" data-fold="mon-intro">[\s\S]*?<\/details>/);
+  assert.ok(intro && intro[0].includes("额度实时监控"), "监控页额度说明卡应默认折叠且带 data-fold");
+  /* v163：app.js 有折叠记忆实现，且默认只在记住「展开」时打开 */
+  assert.match(app, /function initFold\(\)/, "缺折叠记忆实现");
+  assert.match(app, /LS_FOLD = "licai\.fold\.v1"/, "折叠状态存储 key 缺失");
+  assert.match(app, /if \(st\[key\] === true\) d\.open = true/, "折叠记忆未套用展开态");
+  assert.match(app, /initFold\(\);/, "init 未调用 initFold");
 });
 
 test("v130-2 设置页提醒折叠 + App 内原生通知接线", () => {

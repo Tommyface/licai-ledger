@@ -125,6 +125,93 @@ export function shelfRows({ shelf, products, snapshot, watch, metrics, label }) 
   });
 }
 
+/**
+ * v163②c：全量货架行——以微众货架静态索引为骨架（459 只，而非只有账本产品）。
+ * 每只按产品代码去账本找净值：有则算收益指标、无则留「—」（铁律：不臆造）；
+ * 销售状态/额度叠加匿名快照，关注来自 cfg.watch。
+ * inLedger 标记是否在账本——账本外产品没有净值曲线，渲染层改为「添加」入口，避免死链。
+ * @param {object} args
+ * @param {any}    args.shelf     webank-shelf.js default（{meta, byCode}）
+ * @param {any[]}  args.products  DATA.products（账本产品，含净值序列）
+ * @param {any|null} args.snapshot parseWebank 结果或 null
+ * @param {string[]} args.watch   cfg.watch
+ * @param {(p:any)=>{a7:number|null,a14:number|null,a30:number|null,wan:number|null}} args.metrics
+ * @param {(p:any)=>string} args.label
+ * @returns {any[]}
+ */
+export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label }) {
+  const byCode = (shelf && shelf.byCode) || {};
+  const watchSet = new Set((watch || []).map(c => String(c).trim().toUpperCase()));
+  const snap = (snapshot && snapshot.ok) ? snapshot.products : [];
+  const snapBy = new Map();
+  for (const s of snap) snapBy.set(String(s.code || "").trim().toUpperCase(), s);
+  /* 账本产品按规范化产品代码建索引：全量货架按同一代码回查净值与 id */
+  const ledgerBy = new Map();
+  for (const p of (Array.isArray(products) ? products : [])) {
+    const c = String(p.prodCode || "").trim().toUpperCase();
+    if (c && !ledgerBy.has(c)) ledgerBy.set(c, p);
+  }
+  const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const codes = Object.keys(byCode);
+  return codes.map((code, idx) => {
+    const rec = byCode[code];
+    const prodCode = String(code).trim().toUpperCase();
+    const p = ledgerBy.get(prodCode) || null;
+    /** @type {{a7?:number|null,a14?:number|null,a30?:number|null,wan?:number|null}} */
+    const m = p ? (metrics(p) || {}) : {};
+    const hit = snapBy.get(prodCode) || null;
+    return {
+      id: p ? String(p.id != null ? p.id : idx) : ("shelf:" + prodCode),
+      inLedger: !!p,
+      name: p ? (label ? label(p) : String(p.name || ""))
+        : String(rec.product_name || rec.bank_short_name || rec.bank_name || code),
+      prodCode,
+      inst: String(rec.bank_short_name || rec.bank_name || ""),
+      rec,
+      cls: shelfCls(rec),
+      period: periodBucket(rec),
+      periodText: String(rec.product_period || rec.trd_product_period || rec.plus_period || ""),
+      riskText: rec && rec.risk_level ? "风险" + rec.risk_level : "",
+      /* 收益：只有账本内有净值才算，账本外一律 null → 渲染「—」 */
+      a7: numOrNull(m.a7), a14: numOrNull(m.a14), a30: numOrNull(m.a30), wan: numOrNull(m.wan),
+      saleStatus: hit ? String(hit.saleStatus || "") : "",
+      statusText: hit ? saleText(hit.saleStatus) : "App 内可查",
+      availQuota: hit ? (hit.availQuota === null ? null : Number(hit.availQuota)) : null,
+      quotaText: hit ? quotaText(hit.availQuota) : "—",
+      hasSnap: !!hit,
+      watched: watchSet.has(prodCode),
+      _idx: idx,   /* 货架索引原始序：无净值产品的「热门」兜底排序依据 */
+    };
+  });
+}
+
+/**
+ * v163②c「热门前 20」截断（方案 A）：按指定维度分桶，每桶内
+ *   有账本 7 日年化的按 a7 降序在前，无净值的按货架索引序（_idx）补足到 perGroup。
+ * 缺值不臆造、只排位；返回各桶截断后的并集（顺序：先有值桶内降序、再无值按索引序）。
+ * @param {any[]} rows  shelfFullRows 的输出
+ * @param {"cls"|"period"} dim 分类维度
+ * @param {number} perGroup 每类保留上限（默认 20）
+ */
+export function shelfTakeTopPerGroup(rows, dim, perGroup = 20) {
+  const groups = new Map();
+  for (const r of rows) {
+    const k = dim === "period" ? r.period : r.cls;
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(r);
+  }
+  const byName = (a, b) => String(a.name).localeCompare(String(b.name), "zh-CN");
+  const out = [];
+  for (const arr of groups.values()) {
+    const withY = arr.filter(r => typeof r.a7 === "number" && Number.isFinite(r.a7));
+    const noY = arr.filter(r => !(typeof r.a7 === "number" && Number.isFinite(r.a7)));
+    withY.sort((a, b) => (b.a7 - a.a7) || byName(a, b));
+    noY.sort((a, b) => (a._idx - b._idx) || byName(a, b));
+    out.push(...[...withY, ...noY].slice(0, perGroup));
+  }
+  return out;
+}
+
 /** 分类 chips：按形态聚合计数，固定「全部」在首。 */
 export function shelfClassChips(rows) {
   const cnt = {};
