@@ -7,8 +7,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { saleText, quotaText, shelfCls, periodBucket, shelfRows, shelfFullRows, shelfTakeTopPerGroup,
-  shelfClassChips, shelfPeriodChips, shelfFilter, shelfSort, displayAnnual,
-  CLS_LABEL, PERIOD_LABEL } from "../js/domain/shelf-rank.js";
+  shelfClassChips, shelfPeriodChips, shelfFilter, shelfSort, displayAnnual, annualCut, withAnnualSort,
+  ANNUAL_SHELF_KEY, ANNUAL_LABEL, CLS_LABEL, PERIOD_LABEL } from "../js/domain/shelf-rank.js";
 
 const shelf = {
   meta: { captured_at: "2026-11-07", shelf_rows: 3, byCode_note: "test" },
@@ -231,8 +231,8 @@ test("v169 displayAnnual：默认近1月、披露优先账本兜底、来源标�
   assert.deepEqual(displayAnnual(both), { value: 3.04, source: "披露", asOf: "2026-12-17" },
     "默认取近1月年化（覆盖478只），不是7日");
   const ledgerOnly = { a30: 0.0734, shelfA1m: null };
-  assert.deepEqual(displayAnnual(ledgerOnly), { value: 0.0734, source: "账本", asOf: "" },
-    "无披露时账本 a30(近1月)兜底");
+  assert.deepEqual(displayAnnual(ledgerOnly), { value: 7.34, source: "账本", asOf: "" },
+    "无披露时账本 a30(近1月)兜底，单位统一成百分数 7.34（P2 修正口径混用）");
   const none = { a30: null, shelfA1m: null };
   assert.deepEqual(displayAnnual(none), { value: null, source: null, asOf: "" });
   /* 账本外产品披露值照常取到（这是全量选品的关键） */
@@ -255,4 +255,68 @@ test("v169 shelfSort 可按披露年化 shelfA7 排序，无值恒最后", () =>
   const sorted = shelfSort(rows, "shelfA7", false);
   assert.equal(sorted[0].prodCode, "A003", "披露 9.99 的排最前");
   assert.equal(sorted[sorted.length - 1].prodCode, "A002", "无披露年化的恒最后");
+});
+
+/* ---- P2 选品体验：仅看有年化 / 年化阈值 / 展示口径排序 / 高年化强调 / 截断修正 ---- */
+test("P2 shelfFilter：onlyRated 只看有年化、minAnnual 按百分数阈值筛（披露优先账本兜底）", () => {
+  const rates = { asOf: "2026-12-17", rates: {
+    A001: { a1m: 3.04 }, A003: { a1m: 4.5 },  // A002 无披露，靠账本 a30=7.34 兜底
+  } };
+  /* 自定义 metrics：让 A002(p2) 账本有 a30=0.0734→7.34，A001(p1) 也有；A003 账本外 */
+  const m = (p) => ({ a7: 0.02, a14: null, a30: (p.id === "p2" ? 0.0734 : null), wan: null });
+  const rows = shelfFullRows({ shelf, products, snapshot, watch: [], metrics: m, label, shelfRates: rates });
+  assert.equal(shelfFilter(rows, { onlyRated: true, horizon: "a1m" }).length, 3,
+    "三只都有年化（含账本兜底的 A002）");
+  const ge4 = shelfFilter(rows, { onlyRated: true, minAnnual: 4, horizon: "a1m" });
+  assert.deepEqual(ge4.map(r => r.prodCode).sort(), ["A002", "A003"], "年化≥4%：A002(7.34账本) 与 A003(4.5披露)");
+  const bare = [{ name: "空", a30: null, shelfA1m: null }];
+  assert.equal(shelfFilter(bare, { onlyRated: true }).length, 0, "无披露无账本被排除");
+  assert.equal(shelfFilter(rows, { minAnnual: "abc", horizon: "a1m" }).length, 3, "非法阈值不生效");
+});
+
+test("P2 displayAnnual：账本兜底单位与披露统一成百分数，不混用", () => {
+  assert.equal(displayAnnual({ shelfA1m: 3.04, a30: 0.0734 }).value, 3.04, "披露优先");
+  assert.equal(displayAnnual({ shelfA1m: null, a30: 0.0734 }).value, 7.34, "账本兜底×100");
+  assert.equal(displayAnnual({ shelfA7: null, a7: 0.1097 }, "a7").value, 10.97, "7日账本兜底也统一");
+  assert.equal(displayAnnual({ shelfA12m: null }, "a12m").value, null, "账本无12月口径不臆造");
+  assert.deepEqual(ANNUAL_SHELF_KEY, { a7: "shelfA7", a1m: "shelfA1m", a3m: "shelfA3m", a12m: "shelfA12m", inc: "shelfInc" });
+  assert.equal(ANNUAL_LABEL.inc, "成立以来");
+});
+
+test("P2 withAnnualSort + shelfSort：按展示年化口径排序，披露优先账本兜底", () => {
+  const rates = { asOf: "2026-12-17", rates: { A001: { a1m: 3.04 }, A003: { a1m: 4.5 } } };
+  const m = (p) => ({ a7: 0.02, a14: null, a30: (p.id === "p2" ? 0.0734 : null), wan: null });
+  const rows = shelfFullRows({ shelf, products, snapshot, watch: [], metrics: m, label, shelfRates: rates });
+  const decorated = withAnnualSort(rows, "a1m");
+  const sorted = shelfSort(decorated, "annualValue", false);
+  assert.equal(sorted[0].prodCode, "A002", "账本兜底 7.34 最高排第一");
+  assert.equal(sorted[0].annualSource, "账本");
+  assert.equal(sorted[1].prodCode, "A003", "披露 4.5 次之");
+  assert.equal(sorted[1].annualSource, "披露");
+});
+
+test("P2 annualCut：前10%高年化阈值，全无值返回null", () => {
+  const rows = [
+    { shelfA1m: 5 }, { shelfA1m: 4 }, { shelfA1m: 3 }, { shelfA1m: 2 },
+    { shelfA1m: null }, { shelfA1m: null },
+  ];
+  assert.equal(annualCut(rows, "a1m", 0.1), 5, "4只有值，前10%向上取整1只→5");
+  assert.equal(annualCut(rows, "a1m", 0.5), 4, "前50%→2只，第2高是4");
+  assert.equal(annualCut([{ shelfA1m: null }]), null, "全无值null");
+});
+
+test("P2 shelfTakeTopPerGroup：传 horizon 时按披露年化取每组前N，账外高年化产品入池", () => {
+  const s = { byCode: {
+    X1: { product_name: "账外高年化", days_of_product_period: 7 },
+    X2: { product_name: "账内有净值低", days_of_product_period: 7 },
+  } };
+  const ps = [{ id: "x2", prodCode: "X2", name: "账内有净值低" }];
+  const m = (p) => ({ a7: 0.02, a14: null, a30: null, wan: null });  // 账内 a7 只有 2%
+  const rates = { asOf: "2026-12-17", rates: { X1: { a1m: 9.9 } } };  // 账外产品披露 9.9%
+  const full = shelfFullRows({ shelf: s, products: ps, snapshot: null, watch: [], metrics: m, label: p => p.name, shelfRates: rates });
+  const oldTop = shelfTakeTopPerGroup(full, "cls", 2);
+  assert.equal(oldTop[0].prodCode, "X2", "旧行为（无opts）：只认账本 a7，账内 X2 排前");
+  const newTop = shelfTakeTopPerGroup(full, "cls", 2, { horizon: "a1m" });
+  assert.equal(newTop[0].prodCode, "X1", "P2 行为：账外高年化(9.9)入池打头 ← 截断修正核心");
+  assert.equal(newTop[1].prodCode, "X2");
 });

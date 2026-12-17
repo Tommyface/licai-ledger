@@ -78,6 +78,46 @@ test("TABLE_SORT_KEY：status/quota 映射到合成行字段", () => {
   assert.equal(TABLE_SORT_KEY.quota, "availQuota");
 });
 
+/* ---- P2 选品年化条 ---- */
+const fmtP2 = Object.assign({}, fmt, {
+  annual: (v) => (v === null ? "—" : Number(v).toFixed(2) + "%"),
+  hot: (v) => v >= 4,
+  label: "近1月年化",
+});
+
+test("P2 shelfCardsHtml：披露年化条带来源/日期/数值，高年化加 hi 强调", () => {
+  const withAnnual = [{ ...rows[0], annualValue: 4.5, annualSource: "披露", annualAsOf: "2026-12-17" }];
+  const h = shelfCardsHtml(withAnnual, fmtP2);
+  assert.ok(h.includes("shelf-annual hi"), "高年化卡加 hi 强调");
+  assert.ok(h.includes("4.50%"), "展示年化数值（百分数直接显示，不×100）");
+  assert.ok(h.includes("披露") && h.includes("2026-12-17"), "来源与披露日期标注");
+  assert.ok(h.includes("高年化"), "高年化标签");
+});
+
+test("P2 shelfCardsHtml：账本兜底标「账本」无披露日期，低年化无强调，缺值—", () => {
+  const ledger = [{ ...rows[0], annualValue: 2.1, annualSource: "账本", annualAsOf: "" }];
+  const h = shelfCardsHtml(ledger, fmtP2);
+  assert.ok(!h.includes("shelf-annual hi"), "低于阈值不加高年化强调");
+  assert.ok(h.includes("账本"), "账本兜底来源标注");
+  assert.ok(!h.includes("披露"), "账本兜底不应标披露");
+  const none = [{ ...rows[0], annualValue: null, annualSource: null, annualAsOf: "" }];
+  const h2 = shelfCardsHtml(none, fmtP2);
+  assert.ok(h2.includes(">—<"), "无年化显示—不臆造");
+});
+
+test("P2 shelfCardsHtml：旧调用方无 annualValue 时不渲染年化条（向后兼容）", () => {
+  const h = shelfCardsHtml(rows, fmt);
+  assert.ok(!h.includes("shelf-annual"), "旧 fmt/旧行不产生年化条");
+});
+
+test("P2 年化条 XSS：披露日期/口径来自数据须转义", () => {
+  const evil = [{ ...rows[0], annualValue: 5, annualSource: "披露",
+    annualAsOf: '<img src=x onerror=alert(1)>' }];
+  const h = shelfCardsHtml(evil, fmtP2);
+  assert.ok(!h.includes("<img"), "裸标签不许进年化条");
+  assert.ok(h.includes("&lt;img"), "已转义");
+});
+
 /* 回归锁（v162）：货架排行曾因 shelfAllRows 调用 monitorCfgLoad、读 MONITOR_ST.snapshot/status
    却漏写 import，渲染即抛 ReferenceError，整页数据空白 + 按钮无反应。静态门禁（import 链接、
    tsc jsconfig 排除 app.js）都没拦住，只有真机渲染能暴露。这里把「跨模块符号必须已导入、

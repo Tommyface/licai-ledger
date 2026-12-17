@@ -119,7 +119,8 @@ import { monitorCfgLoad, monitorCfgSave, monitorRefresh, monitorStart, monitorSt
    数据以账本净值为准，货架静态索引只做字段增强，销售状态/额度取监控快照，
    缺值一律诚实留「—」。渲染层只吃合成行 + 格式化函数，不碰 DOM。 */
 import { shelfFullRows, shelfTakeTopPerGroup, shelfFilter, shelfSort,
-  shelfClassChips, shelfPeriodChips, saleText, quotaText, CLS_LABEL, PERIOD_LABEL } from "./js/domain/shelf-rank.js";
+  shelfClassChips, shelfPeriodChips, saleText, quotaText, CLS_LABEL, PERIOD_LABEL,
+  displayAnnual, annualCut, withAnnualSort, ANNUAL_LABEL } from "./js/domain/shelf-rank.js";
 /* v163：去掉紧凑表格视图，货架排行固定卡片流；TABLE_SORT_KEY 仍用于排序下拉的
    saleStatus/quota → 合成行字段映射，保留。 */
 import { shelfCardsHtml, shelfWatchHtml, TABLE_SORT_KEY } from "./js/ui/shelf-rank-view.js";
@@ -142,7 +143,7 @@ const LS_FOLD = "licai.fold.v1";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v169";
+const APP_VER = "v170";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -237,8 +238,11 @@ let UI = { range: "day", groupBy: "inst", calY: 0, calM: 0, selDate: "", activeP
   bdQ: "", bdInst: "", bdSort: "a7", bdAsc: false, bdCols: "",
   /* 货架排行（产品页第二个子视图）：维度/分类/搜索/仅在售/隐藏零收益/排序/视图/分页。
      prodTab="board" 看收益对比表，"shelf" 看货架排行；shelfDim="cls" 按形态、"period" 按持有期。 */
+  /* P2 选品：默认按「展示年化(近1月，披露优先)」降序（shelfSort="annual"）；
+     horizon 可切 7日/近1月/近12月/成立以来；onlyRated=仅看有年化；minAnnual=年化≥X%（百分数，空串=不设门槛）。 */
   prodTab: "board", shelfDim: "cls", shelfCls: "all", shelfQ: "", shelfOnSale: false,
-  shelfHideZero: false, shelfSort: "a7", shelfAsc: false, shelfPage: 1,
+  shelfHideZero: false, shelfSort: "annual", shelfAsc: false, shelfPage: 1,
+  shelfHorizon: "a1m", shelfOnlyRated: false, shelfMinAnnual: "",
   /* 资产月报（v55）：当前查看的月份。0 = 还没打开过，首次打开落到最近一个有收益变动的月份 */
   repY: 0, repM: 0 };
 
@@ -1006,6 +1010,9 @@ const SHELF_FMT = {
   wan: (v) => (v === null || v === undefined ? "—" : wan2(v)),
   cls: (v) => cls(v),
   esc: (s) => esc(s),
+  /* P2 选品年化：displayAnnual 已是百分数数值（3.04=3.04%），直接加 %，不再 ×100。 */
+  annual: (v) => (v === null || v === undefined ? "—" : Number(v).toFixed(2) + "%"),
+  hot: () => false,   /* renderShelf 里按当前列表覆盖为真实阈值判定 */
 };
 /** 账本指标封装：navStats + lastNum，交给货架合成函数 */
 function shelfMetrics(p) {
@@ -1028,12 +1035,15 @@ function shelfFullAll() {
  * 维度切换（形态/持有期）会改变分桶方式，故每类截断按当前 UI.shelfDim 现算。
  */
 function shelfAllRows() {
-  return shelfTakeTopPerGroup(shelfFullAll(), UI.shelfDim === "period" ? "period" : "cls", 20);
+  return shelfTakeTopPerGroup(shelfFullAll(), UI.shelfDim === "period" ? "period" : "cls", 20,
+    { horizon: UI.shelfHorizon });
 }
 const SHELF_PAGE_SIZE = 50;
 function shelfViewState() {
   return { dim: UI.shelfDim, cls: UI.shelfCls, q: UI.shelfQ,
-    onlyOnSale: UI.shelfOnSale, hideZero: UI.shelfHideZero };
+    onlyOnSale: UI.shelfOnSale, hideZero: UI.shelfHideZero,
+    /* P2 选品筛选：口径 + 仅看有年化 + 年化门槛 */
+    horizon: UI.shelfHorizon, onlyRated: UI.shelfOnlyRated, minAnnual: UI.shelfMinAnnual };
 }
 function renderShelf() {
   if (!$("shelfList")) return;
@@ -1044,9 +1054,11 @@ function renderShelf() {
   if (shelfBox) shelfBox.style.display = UI.prodTab === "shelf" ? "" : "none";
   if (UI.prodTab !== "shelf") return;
 
-  /* v163②c：关注卡基于全量行（不被每类前20截断）；排行列表才用截断后的行 */
+  /* v163②c：关注卡基于全量行（不被每类前20截断）；排行列表才用截断后的行。
+     P2：截断按展示年化口径(horizon)取前 N，确保账外高年化产品进入可视区。 */
   const full = shelfFullAll();
-  const all = shelfTakeTopPerGroup(full, UI.shelfDim === "period" ? "period" : "cls", 20);
+  const all = shelfTakeTopPerGroup(full, UI.shelfDim === "period" ? "period" : "cls", 20,
+    { horizon: UI.shelfHorizon });
   const watched = full.filter(r => r.watched);
   if ($("shelfWatchCount")) $("shelfWatchCount").textContent = watched.length + " 只";
   if ($("shelfWatch")) $("shelfWatch").innerHTML = shelfWatchHtml(full, SHELF_FMT);
@@ -1071,17 +1083,32 @@ function renderShelf() {
   if ($("shelfSort")) $("shelfSort").value = UI.shelfSort;
   if ($("shelfOnSale")) $("shelfOnSale").checked = UI.shelfOnSale;
   if ($("shelfHideZero")) $("shelfHideZero").checked = UI.shelfHideZero;
+  if ($("shelfHorizon")) $("shelfHorizon").value = UI.shelfHorizon;
+  if ($("shelfOnlyRated")) $("shelfOnlyRated").checked = UI.shelfOnlyRated;
+  if ($("shelfMinAnnual") && document.activeElement !== $("shelfMinAnnual")) $("shelfMinAnnual").value = UI.shelfMinAnnual;
   if ($("shelfSearch") && document.activeElement !== $("shelfSearch")) $("shelfSearch").value = UI.shelfQ;
-  /* 筛选 + 排序 */
-  let list = shelfFilter(all, shelfViewState());
-  const skey = TABLE_SORT_KEY[UI.shelfSort] || UI.shelfSort;
+  /* P2：派生展示年化字段（披露优先账本兜底、单位百分数）挂到每行，供排序与年化条渲染共用 */
+  let list = withAnnualSort(shelfFilter(all, shelfViewState()), UI.shelfHorizon);
+  const skey = UI.shelfSort === "annual" ? "annualValue" : (TABLE_SORT_KEY[UI.shelfSort] || UI.shelfSort);
   list = shelfSort(list, skey, UI.shelfAsc);
+  /* 高年化强调：按当前筛选结果的展示年化取前 10% 阈值 */
+  const cut = annualCut(list, UI.shelfHorizon);
+  const fmt = Object.assign({}, SHELF_FMT, {
+    hot: (v) => cut !== null && v >= cut,
+    label: ANNUAL_LABEL[UI.shelfHorizon] || "近1月年化",
+  });
   if ($("shelfCount")) $("shelfCount").textContent = `共 ${all.length} 只 · 显示 ${list.length}`;
   /* 分页：先切出当前页 */
   const shown = list.slice(0, UI.shelfPage * SHELF_PAGE_SIZE);
   const more = shown.length < list.length;
   /* v163：固定卡片流渲染（紧凑表格视图已按用户要求下线） */
-  if ($("shelfList")) $("shelfList").innerHTML = shelfCardsHtml(shown, SHELF_FMT);
+  if ($("shelfList")) $("shelfList").innerHTML = shelfCardsHtml(shown, fmt);
+  /* P2：年化数据新鲜度提示（披露快照 asOf 距今较久要如实提醒，铁律10） */
+  if ($("annualFreshNote")) {
+    const asOf = (DATA.settings && DATA.settings.shelfRates && DATA.settings.shelfRates.asOf) || "";
+    $("annualFreshNote").style.display = asOf ? "" : "none";
+    if (asOf) $("annualFreshNote").textContent = `选品年化为微众披露口径 · 快照日期 ${asOf}，可能滞后，买入前请在 App 内核对。`;
+  }
   if ($("shelfMore")) $("shelfMore").style.display = more ? "" : "none";
   if ($("shelfMoreBtn")) $("shelfMoreBtn").textContent = more ? `加载更多（还有 ${list.length - shown.length} 只）` : "";
 }
@@ -1116,6 +1143,22 @@ function toggleShelfHideZero() { UI.shelfHideZero = !!( $("shelfHideZero") && $(
 function setShelfSort(k) {
   if (UI.shelfSort === k) UI.shelfAsc = !UI.shelfAsc;
   else { UI.shelfSort = k; UI.shelfAsc = false; }
+  UI.shelfPage = 1; renderShelf();
+}
+/* P2 选品控件 */
+function setShelfHorizon(h) {
+  if (!ANNUAL_LABEL[h]) return;
+  UI.shelfHorizon = h;
+  if (UI.shelfSort === "annual") UI.shelfAsc = false;  // 切口径回到年化降序，符合「找高年化」
+  UI.shelfPage = 1; renderShelf();
+}
+function toggleShelfOnlyRated() {
+  UI.shelfOnlyRated = !!( $("shelfOnlyRated") && $("shelfOnlyRated").checked );
+  UI.shelfPage = 1; renderShelf();
+}
+function setShelfMinAnnual() {
+  const el = $("shelfMinAnnual");
+  UI.shelfMinAnnual = el ? String(el.value || "").trim() : "";
   UI.shelfPage = 1; renderShelf();
 }
 function shelfMore() { UI.shelfPage++; renderShelf(); }
@@ -1614,7 +1657,26 @@ function addFromShelf(code) {
     if (nameEl && !nameEl.value) nameEl.value = String(rec.product_name || "");
     if (instEl && !instEl.value) instEl.value = String(rec.bank_name || rec.bank_short_name || "");
   }
+  /* P2：披露年化快照作为只读参考写入信息条（不进输入框、不写库，标注来源请核对）。
+     身份字段只填空、手工优先（v164 口径），披露值仅辅助用户判断要不要买入。 */
+  const bar = $("shelfInfoBar");
+  if (bar) bar.innerHTML = (bar.innerHTML || "") + shelfRateRefHtml(c);
   onProdCodeInput();
+}
+
+/** P2：添加表单里的「披露参考」只读条 —— 来自 settings.shelfRates，标注来源、请核对，绝不写库。 */
+function shelfRateRefHtml(code) {
+  const sr = (DATA.settings && DATA.settings.shelfRates && DATA.settings.shelfRates.rates
+    && DATA.settings.shelfRates.rates[String(code || "").trim().toUpperCase()]) || null;
+  if (!sr || typeof sr !== "object") return "";
+  const bits = [];
+  const put = (k, v) => { if (v !== undefined && v !== null && String(v) !== "") bits.push(`${k} ${esc(String(v))}`); };
+  put("近1月年化", sr.a1m); put("7日年化", sr.a7); put("近12月年化", sr.a12m);
+  put("成立以来", sr.inc); put("业绩基准", sr.benchmark);
+  put("单位净值", sr.nav); put("净值日期", sr.navDate);
+  if (!bits.length) return "";
+  const asOf = DATA.settings.shelfRates.asOf ? ` · 快照 ${esc(String(DATA.settings.shelfRates.asOf))}` : "";
+  return `<div class="note" style="margin:6px 0 0;font-size:11.5px">披露参考（微众货架披露，仅供核对，不写入账本；披露年化≠个人收益）${asOf}：${bits.join(" · ")}</div>`;
 }
 /**
  * v164 需求③（恢复）+④：添加产品以【微众货架】为主匹配源。
@@ -3391,6 +3453,7 @@ Object.assign(window, {
   monitorWatchOne, monitorWatchAll, monitorWatchNone,
   monitorAlertRuleToggle, monitorBypassToggle, monitorThresholdSet,
   setProdTab, setShelfDim, setShelfCls, setShelfSort, shelfToggleWatch, shelfRefresh,
+  setShelfHorizon, toggleShelfOnlyRated, setShelfMinAnnual,
   onShelfSearch, clearShelfSearch, toggleShelfOnSale, toggleShelfHideZero, shelfMore,
   saveProduct, saveSyncCfg, saveTrade, setBdInst, setBdSort, setDetInst, setDetSort, setDetTab, setGroup, setProdOv, setRepMonth,
   setProdRange, setRange, setNotifyQuiet, setNotifyThresh, setNotifyThreshVal, clearNotifyMuted, syncPull, syncPush, toggleBdCols, toggleHide, toggleNotify, triggerFetch

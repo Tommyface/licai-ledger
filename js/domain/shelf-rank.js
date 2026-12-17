@@ -217,17 +217,42 @@ export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label
  * @param {any} row shelfFullRows / shelfRows 的一行
  * @param {"a7"|"a1m"|"a3m"|"a12m"|"inc"} [horizon]
  */
+/** horizon → 披露年化字段名（P2 导出，供排序/筛选/渲染共用，避免各处重复映射）。 */
+export const ANNUAL_SHELF_KEY = { a7: "shelfA7", a1m: "shelfA1m", a3m: "shelfA3m",
+  a12m: "shelfA12m", inc: "shelfInc" };
+/** horizon → 中文展示名（UI 角标用）。 */
+export const ANNUAL_LABEL = { a7: "7日年化", a1m: "近1月年化", a3m: "近3月年化",
+  a12m: "近12月年化", inc: "成立以来" };
+
 export function displayAnnual(row, horizon = "a1m") {
-  const shelfKey = ({ a7: "shelfA7", a1m: "shelfA1m", a3m: "shelfA3m",
-                      a12m: "shelfA12m", inc: "shelfInc" })[horizon] || "shelfA1m";
+  const shelfKey = ANNUAL_SHELF_KEY[horizon] || "shelfA1m";
   /* 账本兜底映射：账本 a7=7日年化、a30=近1月年化；其余口径账本无对应，留空。 */
   const ledgerKey = ({ a7: "a7", a1m: "a30" })[horizon] || null;
   const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  /* 单位统一为「百分数数值」：披露已是百分数(3.04=3.04%)直接用；
+     账本是小数(0.0734=7.34%)须 ×100 —— P1 这里两种口径混返回，P2 修正。 */
   const sv = row && num(row[shelfKey]);
   if (sv !== null) return { value: sv, source: "披露", asOf: row.rateAsOf || "" };
   const lv = ledgerKey ? (row && num(row[ledgerKey])) : null;
-  if (lv !== null) return { value: lv, source: "账本", asOf: "" };
+  if (lv !== null) {
+    const pct = Math.round(lv * 10000) / 100;
+    return { value: pct, source: "账本", asOf: "" };
+  }
   return { value: null, source: null, asOf: "" };
+}
+
+/**
+ * P2：高年化强调阈值 —— 取显示年化前 ratio（默认 10%）分位值。
+ * 纯函数：无值不参与，不足 ratio 条至少取最高的 1 条；全无值返回 null。
+ * 渲染层用 value >= cut 判定加「高年化」强调（沿用红涨绿跌，不引新色）。
+ */
+export function annualCut(rows, horizon = "a1m", ratio = 0.1) {
+  const vals = (Array.isArray(rows) ? rows : [])
+    .map(r => displayAnnual(r, horizon).value)
+    .filter(v => v !== null).sort((a, b) => b - a);
+  if (!vals.length) return null;
+  const k = Math.max(1, Math.ceil(vals.length * ratio));
+  return vals[k - 1];
 }
 
 /**
@@ -237,8 +262,11 @@ export function displayAnnual(row, horizon = "a1m") {
  * @param {any[]} rows  shelfFullRows 的输出
  * @param {"cls"|"period"} dim 分类维度
  * @param {number} perGroup 每类保留上限（默认 20）
+ * @param {{horizon?:string}} [opts] P2：{ horizon } —— 传了则按「展示年化 (displayAnnual)」降序取每组前 N，
+ *        确保账本外但披露年化高的产品进入可视区（原实现只认账本 a7，高年化账外产品被截断埋没）。
+ *        不传则保留旧行为（按账本 a7），兼容旧调用与既有测试。
  */
-export function shelfTakeTopPerGroup(rows, dim, perGroup = 20) {
+export function shelfTakeTopPerGroup(rows, dim, perGroup = 20, opts) {
   const groups = new Map();
   for (const r of rows) {
     const k = dim === "period" ? r.period : r.cls;
@@ -246,11 +274,15 @@ export function shelfTakeTopPerGroup(rows, dim, perGroup = 20) {
     groups.get(k).push(r);
   }
   const byName = (a, b) => String(a.name).localeCompare(String(b.name), "zh-CN");
+  /* 排序取值：P2 有 horizon 用展示年化（披露优先），否则沿用账本 a7。 */
+  const val = opts && opts.horizon
+    ? (r) => displayAnnual(r, opts.horizon).value
+    : (r) => (typeof r.a7 === "number" && Number.isFinite(r.a7) ? r.a7 : null);
   const out = [];
   for (const arr of groups.values()) {
-    const withY = arr.filter(r => typeof r.a7 === "number" && Number.isFinite(r.a7));
-    const noY = arr.filter(r => !(typeof r.a7 === "number" && Number.isFinite(r.a7)));
-    withY.sort((a, b) => (b.a7 - a.a7) || byName(a, b));
+    const withY = arr.filter(r => val(r) !== null);
+    const noY = arr.filter(r => val(r) === null);
+    withY.sort((a, b) => (val(b) - val(a)) || byName(a, b));
     noY.sort((a, b) => (a._idx - b._idx) || byName(a, b));
     out.push(...[...withY, ...noY].slice(0, perGroup));
   }
@@ -276,8 +308,10 @@ export function shelfPeriodChips(rows) {
 }
 
 /**
- * 筛选：分类（形态或期限二选一，由 dim 决定）+ 搜索 + 仅在售 + 隐藏零收益。
+ * 筛选：分类（形态或期限二选一，由 dim 决定）+ 搜索 + 仅在售 + 隐藏零收益
+ * + P2 选品：仅看有年化(onlyRated) / 年化≥阈值(minAnnual，百分数)。
  * q 匹配产品名 / 代码 / 机构。搜索大小写不敏感。
+ * onlyRated/minAnnual 基于 displayAnnual(row, horizon)（披露优先、账本兜底、单位统一百分数）。
  */
 export function shelfFilter(rows, opts) {
   const o = opts || {};
@@ -291,7 +325,27 @@ export function shelfFilter(rows, opts) {
   }
   if (o.onlyOnSale) out = out.filter(r => r.saleStatus === "12");
   if (o.hideZero) out = out.filter(r => !(r.wan !== null && Math.abs(r.wan) < 1e-6));
+  /* P2：选品筛选，单位百分数；minAnnual 非法/空值不生效。 */
+  if (o.onlyRated) out = out.filter(r => displayAnnual(r, o.horizon).value !== null);
+  const min = Number(o.minAnnual);
+  if (o.minAnnual !== "" && o.minAnnual !== null && o.minAnnual !== undefined && Number.isFinite(min)) {
+    out = out.filter(r => {
+      const v = displayAnnual(r, o.horizon).value;
+      return v !== null && v >= min;
+    });
+  }
   return out;
+}
+
+/**
+ * P2：把一行按展示年化口径补上可排序字段 annualValue（单位百分数）+ 来源标记。
+ * 用 displayAnnual 派生，披露优先账本兜底，不改写账本口径字段；供 shelfSort(list,"annualValue") 用。
+ */
+export function withAnnualSort(rows, horizon = "a1m") {
+  return (Array.isArray(rows) ? rows : []).map(r => {
+    const d = displayAnnual(r, horizon);
+    return Object.assign({}, r, { annualValue: d.value, annualSource: d.source, annualAsOf: d.asOf });
+  });
 }
 
 /** 无值恒排最后且不随升降序翻转；同值按产品名升序，保证多次渲染稳定。 */

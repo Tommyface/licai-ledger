@@ -355,6 +355,16 @@ details.card:not([open]) > summary{margin-bottom:0}
 .shelf-star.on{color:var(--gold)}
 .shelf-hd .shelf-nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .shelf-sub{font-size:10.5px;color:var(--ink3);margin:2px 0 8px 34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* P2 选品年化条：展示口径年化（披露优先）+来源+高年化强调，红涨绿跌不引新色 */
+.shelf-annual{display:flex;align-items:baseline;gap:7px;flex-wrap:wrap;margin:0 0 7px 34px;padding:5px 8px;border-radius:8px;background:var(--track)}
+.shelf-annual.hi{background:var(--up);color:#fff}
+.shelf-annual .sa-k{font-size:10px;color:var(--ink3)}
+.shelf-annual.hi .sa-k,.shelf-annual.hi .sa-src{color:#fff;opacity:.9}
+.shelf-annual .sa-v{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums}
+.shelf-annual.hi .sa-v{color:#fff}
+.shelf-annual .sa-src{font-size:9.5px;color:var(--ink3);margin-left:auto}
+.shelf-annual .sa-tag{font-size:9.5px;font-weight:600;padding:1px 5px;border-radius:5px;background:rgba(255,255,255,.25)}
+.shelf-annual:not(.hi) .sa-tag{background:var(--up);color:#fff}
 .shelf-nums{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-left:34px}
 .shelf-num{display:flex;flex-direction:column;align-items:center;gap:1px}
 .shelf-num .k{font-size:9.5px;color:var(--ink3)}
@@ -1049,18 +1059,26 @@ details.card:not([open]) > summary{margin-bottom:0}
           <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-bottom:8px">
             <label><input type="checkbox" id="shelfOnSale" onchange="toggleShelfOnSale()" style="width:15px;height:15px;vertical-align:middle"> 仅在售</label>
             <label><input type="checkbox" id="shelfHideZero" onchange="toggleShelfHideZero()" style="width:15px;height:15px;vertical-align:middle"> 隐藏零收益</label>
+            <label><input type="checkbox" id="shelfOnlyRated" onchange="toggleShelfOnlyRated()" style="width:15px;height:15px;vertical-align:middle"> 仅看有年化</label>
+            <label>年化≥ <input id="shelfMinAnnual" type="number" min="0" step="0.1" placeholder="不限" oninput="setShelfMinAnnual()" style="width:56px;border:1px solid var(--line);border-radius:8px;padding:3px 6px;font-family:inherit;font-size:12px;color:var(--ink);background:#fff"> %</label>
+          </div>
+          <div style="display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--ink2);margin-bottom:8px">
+            <label>年化口径 <select id="shelfHorizon" onchange="setShelfHorizon(this.value)" style="border:1px solid var(--line);border-radius:8px;padding:3px 6px;font-family:inherit;font-size:12px;color:var(--ink);background:#fff">
+              <option value="a1m">近1月（覆盖广·默认）</option><option value="a7">7日</option><option value="a12m">近12月</option><option value="inc">成立以来</option>
+            </select></label>
             <label>排序 <select id="shelfSort" onchange="setShelfSort(this.value)" style="border:1px solid var(--line);border-radius:8px;padding:3px 6px;font-family:inherit;font-size:12px;color:var(--ink);background:#fff">
-              <option value="a7">7日年化</option><option value="a14">14日年化</option><option value="a30">近1月年化</option>
+              <option value="annual">选品年化↑（默认）</option><option value="a7">7日年化</option><option value="a14">14日年化</option><option value="a30">近1月年化</option>
               <option value="wan">万份收益</option><option value="saleStatus">销售状态</option><option value="quota">参考额度</option><option value="name">产品名</option>
             </select></label>
           </div>
+          <div id="annualFreshNote" class="foot" style="display:none;text-align:left;padding-top:2px"></div>
         </div>
         <!-- v163：按用户要求去掉「紧凑表格」视图，货架排行固定卡片流 -->
         <div id="shelfList"></div>
         <div id="shelfMore" style="text-align:center;padding-top:10px">
           <button class="btn gh" id="shelfMoreBtn" onclick="shelfMore()">加载更多</button>
         </div>
-        <div class="foot" style="text-align:left;padding-top:9px">年化与万收取账本净值序列（样本不足显示「—」，不臆造）；期限/风险/形态取微众货架静态索引；销售状态/额度取匿名快照参考值。<b>点产品名看单位净值曲线，点 ☆ 加入关注池。</b></div>
+        <div class="foot" style="text-align:left;padding-top:9px">P2 选品年化取<b>微众披露口径</b>（全量货架每只可比，账内无披露时用账本净值兜底），来源与快照日期已在卡片标注；<b>披露年化 ≠ 你的个人持有收益</b>。万份收益仍取账本净值（样本不足显示「—」，不臆造）；期限/风险/形态取微众货架静态索引；销售状态/额度取匿名快照参考值。<b>账内产品点名字看净值曲线，账外产品点名字添加到账本。</b></div>
       </div>
     </div>
   </div>

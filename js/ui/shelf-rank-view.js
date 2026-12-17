@@ -15,6 +15,31 @@
  * @property {(s:string)=>string} esc  HTML 转义
  */
 
+/**
+ * P2 选品年化条：展示「展示年化」（披露优先/账本兜底，单位百分数），带来源角标、
+ * 披露日期与高年化强调。annualValue 由 app 侧 withAnnualSort 派生挂到行上。
+ * - 无值显示「—」，不臆造；来源「披露」/「账本」如实标注（铁律10：披露≠个人收益）。
+ * - 高年化（fmt.hot(v) 为真）加 .hot 类，沿用红涨绿跌，不引新色。
+ * @param {any} r 行（含 annualValue/annualSource/annualAsOf）
+ * @param {any} f fmt（pctAnnual(v) 把百分数数值格式化；esc；hot(v)；label 口径名）
+ */
+function annualBar(r, f) {
+  const v = r.annualValue;
+  const has = typeof v === "number" && Number.isFinite(v);
+  const hot = has && typeof f.hot === "function" && f.hot(v);
+  const src = r.annualSource === "披露" ? "披露" : (r.annualSource === "账本" ? "账本" : "");
+  const label = f.label || "近1月年化";
+  const asOf = r.annualAsOf ? ` · ${f.esc(String(r.annualAsOf))}` : "";
+  const valText = has ? f.annual(v) : "—";
+  const valCls = has ? (hot ? "up hot" : "up") : "muted";
+  return `<div class="shelf-annual${hot ? " hi" : ""}">`
+    + `<span class="sa-k">${f.esc(label)}</span>`
+    + `<b class="sa-v ${valCls}">${valText}</b>`
+    + (src ? `<span class="sa-src">${src}${src === "披露" ? asOf : ""}</span>` : "")
+    + (hot ? `<span class="sa-tag">高年化</span>` : "")
+    + `</div>`;
+}
+
 /** 状态徽章：在售=绿、售罄=灰、其它/无快照=中性。用 app 既有语义，不另起颜色。 */
 function statusBadge(r, esc) {
   if (!r.hasSnap) return `<span class="shelf-st muted">App 内可查</span>`;
@@ -40,12 +65,15 @@ export function shelfCardsHtml(rows, fmt) {
     const curveAttr = nameAttr;
     const openTitle = r.inLedger ? esc(r.name) : "未在账本中 · 点此添加";
     const curveLabel = r.inLedger ? "曲线 ›" : "＋添加";
+    /* P2：选品年化条（仅当 app 侧派生了 annualValue 时渲染，兼容旧调用方/测试） */
+    const annual = (r && typeof r.annualValue !== "undefined") ? annualBar(r, fmt) : "";
     return `<div class="shelf-card">`
       + `<div class="shelf-hd">`
       + `<button class="shelf-star ${r.watched ? "on" : ""}" title="${r.watched ? "取消关注" : "加入关注"}" onclick="shelfToggleWatch('${esc(r.prodCode)}')">${star}</button>`
       + `<button class="link shelf-nm" title="${openTitle}" ${nameAttr}>${esc(r.name)}</button>`
       + `</div>`
       + `<div class="shelf-sub">${tags || "未上货架 · 无静态信息"}${r.inLedger ? "" : " · <span class='muted'>全量货架</span>"}</div>`
+      + annual
       + `<div class="shelf-nums">`
       + num(r.a30, "近1月") + num(r.a7, "7日年化") + num(r.a14, "14日年化") + num(r.wan, "万收")
       + `</div>`
