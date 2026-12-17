@@ -81,7 +81,7 @@ function armAppOnlyRetry() {
   }, 400);
 }
 
-export function nativeNavFetch(p, withAixhub, withLedgerme) {
+export function nativeNavFetch(p, withAixhub, withLedgerme, srcStats) {
   return new Promise(resolve => {
     const id = "r" + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     let settled = false;
@@ -104,7 +104,11 @@ export function nativeNavFetch(p, withAixhub, withLedgerme) {
         /* v78：只交「这一轮要不要查秒讯」这个布尔值；token 由原生侧从加密区注入。
            v79：净值账本那条同理 —— 页面也只交布尔，Cookie 由原生侧注入，值不经过 JS。 */
         aixhub: !!withAixhub,
-        ledgerme: !!withLedgerme
+        ledgerme: !!withLedgerme,
+        /* B2：逐源健康度分布（navStatsSummary 的输出）。只是统计值与布尔开关，
+           不含任何凭据；原生侧不白名单过滤、整份透传给 navservice 做排序/熔断/预算。
+           无历史（空数组/未传）时 Python 侧自动退回原逻辑。 */
+        srcStats: Array.isArray(srcStats) ? srcStats : []
       }));
     } catch (e) { clearTimeout(timer); finish({ ok: false, error: String(e) }); }
   });

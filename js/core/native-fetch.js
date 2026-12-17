@@ -262,10 +262,11 @@ export async function nativeFetchAll(forceExtra) {
   /* v165 任务二①：源健康度决策（本批只产出提示与预算信息，不改源内部顺序——
      源调度下沉 navservice 属批次 B，需出包）。连续高超时的源本轮提示降级。 */
   let healthPlan = null;
+  let srcStatsForNative = [];
   try {
-    const summary = navStatsSummary(getData().settings && getData().settings.fetchStats);
-    healthPlan = fetchPlan(summary, ["bob", "chinawealth", "aixhub", "ledgerme"]);
-  } catch (e) { healthPlan = null; }
+    srcStatsForNative = navStatsSummary(getData().settings && getData().settings.fetchStats);
+    healthPlan = fetchPlan(srcStatsForNative, ["bob", "chinawealth", "aixhub", "ledgerme"]);
+  } catch (e) { healthPlan = null; srcStatsForNative = []; }
   _nativeBusy = true;
   /* 手动抓取前先确认秒讯登录态：过期就提前跳过，别等每只产品都撞一次 401。 */
   if (forceExtra && aixhubLoggedIn()) await aixhubCheck(true);
@@ -319,7 +320,7 @@ export async function nativeFetchAll(forceExtra) {
     const l0 = latestNav(p);
     const wantAix = withAixhub && (!l0 || l0[0] < today());
     const wantLgm = withLedgerme && (!l0 || l0[0] < today());
-    const r = await nativeNavFetch(p, wantAix, wantLgm);
+    const r = await nativeNavFetch(p, wantAix, wantLgm, srcStatsForNative);
     getMANUAL().done = (getMANUAL().done || 0) + 1;
     if (r && r.sources) {
       for (const s of r.sources) {

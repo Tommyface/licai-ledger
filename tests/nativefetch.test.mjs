@@ -52,6 +52,10 @@ test("载荷带基准三字段（leyiw 裁剪的依据，私有仓 navservice �
     assert.ok(src.includes(`benchmark` ) || src.includes(k), `nativeNavFetch 载荷缺 ${k}`);
     assert.ok(new RegExp(`${k}:`).test(src), `nativeNavFetch 载荷缺 ${k}: 字段`);
   }
+  /* B2：逐源健康度分布透传给 navservice（排序/熔断/预算共用一份），非凭据、整份透传。 */
+  assert.ok(/srcStats:/.test(src), "nativeNavFetch 载荷缺 srcStats 字段（B2 源调度下沉）");
+  assert.ok(/srcStats: Array\.isArray\(srcStats\) \? srcStats : \[\]/.test(src),
+    "srcStats 必须为数组兜底，冷启动传空数组让 Python 退回原逻辑");
 });
 
 test("runOne 内不再做规则/登记编码回填（回填挪出净值 worker）", () => {
