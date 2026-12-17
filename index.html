@@ -1124,7 +1124,7 @@ details.card:not([open]) > summary{margin-bottom:0}
     </div>
     <div class="card">
       <div class="card-t"><h2>② 告警条件</h2></div>
-      <div class="muted" style="font-size:12px;line-height:1.7">关注的产品里，销售状态从其他值<b>跃迁到「在售·可购买」</b>（开售），或参考额度从低于阈值<b>跨到 ≥ 阈值</b>（额度到量），就推一条通知；同一产品每轮最多一条、边沿触发不重复推。交易时段 09:00–17:00 每 15 秒查一次，其余时间降频到 5 分钟。首次开启只记基线，不补推历史。</div>
+      <div class="muted" style="font-size:12px;line-height:1.7">关注的产品里，销售状态从其他值<b>跃迁到「在售·可购买」</b>（开售），或参考额度从低于阈值<b>跨到 ≥ 阈值</b>（额度到量），就推一条通知；同一产品每轮最多一条、边沿触发不重复推。活跃组 15 秒、静默组 60 秒、深夜 10 分钟自适应轮询。首次开启记基线并推一条「当前状态摘要」，不补推历史告警。</div>
       <div style="margin-top:10px;font-size:13px">参考额度阈值（元）
         <input id="monThreshold" type="number" min="1000" step="1000" onchange="monitorCfgSave()"
                style="width:100%;padding:9px 10px;margin-top:5px;border:1px solid var(--line);border-radius:9px;font-family:inherit;font-size:13px;color:var(--ink);background:#fff" />
@@ -1133,7 +1133,26 @@ details.card:not([open]) > summary{margin-bottom:0}
         <input id="monQuiet" type="text" maxlength="11" placeholder="00:00-01:00" onchange="monitorCfgSave()"
                style="width:100%;padding:9px 10px;margin-top:5px;border:1px solid var(--line);border-radius:9px;font-family:inherit;font-size:13px;color:var(--ink);background:#fff" />
       </div>
-      <div class="muted" style="margin-top:8px;font-size:12px">免打扰时段内照常记录、不推通知，避免结束后重复推历史。</div>
+      <div style="margin-top:9px;font-size:13px">深夜降频时段（如 00:00-06:00）
+        <input id="monDeepNight" type="text" maxlength="11" placeholder="00:00-06:00" onchange="monitorCfgSave()"
+               style="width:100%;padding:9px 10px;margin-top:5px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--ink)" />
+      </div>
+      <div style="margin-top:11px;font-size:12.5px"><b>告警类型</b> <span class="muted">（开售 / 额度到量默认开，其余按需打开）</span>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px 16px">
+          <label style="cursor:pointer"><input type="checkbox" checked disabled style="width:15px;height:15px;vertical-align:middle" /> 开售</label>
+          <label style="cursor:pointer"><input type="checkbox" checked disabled style="width:15px;height:15px;vertical-align:middle" /> 额度到量</label>
+          <label style="cursor:pointer"><input type="checkbox" id="monRuleSoldout" onchange="monitorAlertRuleToggle('soldout',this.checked)" style="width:15px;height:15px;vertical-align:middle" /> 售罄</label>
+          <label style="cursor:pointer"><input type="checkbox" id="monRuleQuotaDown" onchange="monitorAlertRuleToggle('quotaDown',this.checked)" style="width:15px;height:15px;vertical-align:middle" /> 额度回落/归零</label>
+          <label style="cursor:pointer"><input type="checkbox" id="monRuleStatus" onchange="monitorAlertRuleToggle('status',this.checked)" style="width:15px;height:15px;vertical-align:middle" /> 状态异动（14/02 原值）</label>
+        </div>
+      </div>
+      <div style="margin-top:11px;font-size:12.5px"><b>免打扰穿透</b> <span class="muted">（勾选后该类告警在免打扰时段仍推送）</span>
+        <div style="margin-top:6px;display:flex;flex-wrap:wrap;gap:8px 16px">
+          <label style="cursor:pointer"><input type="checkbox" id="monBypassOn" onchange="monitorBypassToggle('开售',this.checked)" style="width:15px;height:15px;vertical-align:middle" /> 开售</label>
+          <label style="cursor:pointer"><input type="checkbox" id="monBypassSoldout" onchange="monitorBypassToggle('售罄',this.checked)" style="width:15px;height:15px;vertical-align:middle" /> 售罄</label>
+        </div>
+      </div>
+      <div class="foot" style="text-align:left;padding-top:9px">免打扰时段内照常记录、不压制状态，默认全部类型不推送；可勾选「穿透」让重大告警照发。产品清单里每只可单独设额度阈值（留空用全局）。</div>
     </div>
     <div class="card">
       <div class="card-t"><h2>③ 关注的产品</h2><span class="hint" id="monWatchCount">0 只</span></div>

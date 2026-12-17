@@ -113,7 +113,8 @@ import { DISC_STATUS_TEXT, discStatusText, holdingsCard, discCard, openDisc, sav
 /* P1-W1 第五刀：v128 正式监控整块迁到 monitor.js；7 个入口函数挂 window 桥接表，
    renderMonitor 供 go() 调用，_navDone 走 setMonitorDeps 注入。 */
 import { monitorCfgLoad, monitorCfgSave, monitorRefresh, monitorStart, monitorStop, monitorWatchAll,
-  monitorWatchNone, monitorWatchOne, monitorSnapshot, monitorStatusView, renderMonitor, setMonitorDeps } from "./js/domain/monitor.js";
+  monitorWatchNone, monitorWatchOne, monitorSnapshot, monitorStatusView, renderMonitor, setMonitorDeps,
+  monitorAlertRuleToggle, monitorBypassToggle, monitorThresholdSet } from "./js/domain/monitor.js";
 /* 货架排行（产品页）：数据合成/筛选/排序纯函数 + 纯模板渲染层。
    数据以账本净值为准，货架静态索引只做字段增强，销售状态/额度取监控快照，
    缺值一律诚实留「—」。渲染层只吃合成行 + 格式化函数，不碰 DOM。 */
@@ -141,7 +142,7 @@ const LS_FOLD = "licai.fold.v1";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v166";
+const APP_VER = "v167";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -3387,6 +3388,7 @@ Object.assign(window, {
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
   monitorStart, monitorStop, monitorRefresh, monitorCfgSave,
   monitorWatchOne, monitorWatchAll, monitorWatchNone,
+  monitorAlertRuleToggle, monitorBypassToggle, monitorThresholdSet,
   setProdTab, setShelfDim, setShelfCls, setShelfSort, shelfToggleWatch, shelfRefresh,
   onShelfSearch, clearShelfSearch, toggleShelfOnSale, toggleShelfHideZero, shelfMore,
   saveProduct, saveSyncCfg, saveTrade, setBdInst, setBdSort, setDetInst, setDetSort, setDetTab, setGroup, setProdOv, setRepMonth,

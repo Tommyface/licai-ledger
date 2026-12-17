@@ -7,9 +7,10 @@ import { DATA } from "../core/store.js";
 import { detectOrg } from "../core/orgs.js";
 import { nativeFetchAvailable } from "../core/native-shell.js";
 import {
-  MONITOR_WATCH_MAX, MONITOR_CFG_KEY,
+  MONITOR_WATCH_MAX, MONITOR_CFG_KEY, ALERT_KINDS,
   normMonitorCfg, parseWebank, webankRows, validateMonitorStatus,
   monitorRows, monitorChannelOf, monitorChannelCode, bankNotifyBody, validateBankRows,
+  monitorSummaryText, thresholdFor,
 } from "../core/quota.js";
 
 /* 本地 DOM 取元素器：与 util.js 的 $ 同义，显式标注 any（迁到 js/ 后过 tsc）。 */
@@ -68,15 +69,57 @@ export function monitorPushCfgIfRunning(cfg) {
 }
 export function monitorCfgSave() {
   const c = monitorCfgLoad();
-  const th = $("monThreshold"), q = $("monQuiet");
+  const th = $("monThreshold"), q = $("monQuiet"), dn = $("monDeepNight");
   const next = monitorCfgPersist({
     watch: c.watch,
     bankWatch: c.bankWatch,
     threshold: th ? th.value : c.threshold,
     quietHours: q ? q.value : c.quietHours,
     tradeFrom: c.tradeFrom, tradeTo: c.tradeTo,
+    thresholds: c.thresholds,
+    rules: c.rules,
+    quietBypass: c.quietBypass,
+    deepNightHours: dn ? dn.value : c.deepNightHours,
   });
   renderMonitor();
+  monitorPushCfgIfRunning(next);
+  return next;
+}
+
+/* v167 告警规则开关：售罄/额度回落/状态异动等新增类型默认关，用户勾选后开。
+   checkbox 的 data 属性携带规则 key，onchange 直连本函数（不新增桥，走 window 入口）。 */
+export function monitorAlertRuleToggle(key, checked) {
+  const c = monitorCfgLoad();
+  const rules = { ...c.rules };
+  if (Object.prototype.hasOwnProperty.call(rules, key)) rules[key] = !!checked;
+  const next = monitorCfgPersist({ ...c, rules });
+  monitorPushCfgIfRunning(next);
+  return next;
+}
+
+/** v167 免打扰穿透开关：某类告警在免打扰时段仍推送。 */
+export function monitorBypassToggle(kind, checked) {
+  const c = monitorCfgLoad();
+  const set = new Set(c.quietBypass || []);
+  if (checked) set.add(kind); else set.delete(kind);
+  const next = monitorCfgPersist({ ...c, quietBypass: [...set] });
+  monitorPushCfgIfRunning(next);
+  return next;
+}
+
+/** v167 单产品分级阈值覆盖：清空输入=删除覆盖回落全局。code 只允许白名单。 */
+export function monitorThresholdSet(code, val) {
+  const key = String(code == null ? "" : code).trim().toUpperCase();
+  if (!/^[A-Z0-9._-]{1,48}$/.test(key)) return;
+  const c = monitorCfgLoad();
+  const thresholds = { ...(c.thresholds || {}) };
+  const raw = String(val == null ? "" : val).trim();
+  if (raw === "") delete thresholds[key];
+  else {
+    const n = Math.round(Number(raw));
+    if (Number.isFinite(n) && n >= 1000) thresholds[key] = n;
+  }
+  const next = monitorCfgPersist({ ...c, thresholds });
   monitorPushCfgIfRunning(next);
   return next;
 }
@@ -286,11 +329,19 @@ export function monitorPoolHtml() {
       ? `${esc(r.code)}${chip}${qchip} · ${esc(r.statusText)}`
         + (r.quotaFrom ? ` · 额度清单 ${esc(r.quotaFrom)}` : "")
       : `缺产品代码与登记编码，无法监控`;
+    /* v167 分级阈值：关注的产品可单独设额度阈值（留空=用全局）。onclick 挂在输入上，
+       与勾选框的 label 解耦——点输入框不应触发整行勾选。 */
+    const monCode = isBank ? monitorChannelCode(r, isBank ? "bank" : "webank") : r.code;
+    const thrVal = cfg.thresholds && cfg.thresholds[String(monCode).toUpperCase()]
+      ? cfg.thresholds[String(monCode).toUpperCase()] : "";
+    const thrInput = r.hasCode && !isBank
+      ? `<div class="muted" style="font-size:10px;margin-top:3px;cursor:default" onclick="event.stopPropagation()">阈值 <input type="number" min="1000" step="1000" placeholder="全局 ${Number(cfg.threshold) || 10000}" value="${thrVal}" onchange="monitorThresholdSet('${esc(r.code)}',this.value)" onclick="event.stopPropagation()" style="width:78px;padding:2px 5px;border:1px solid var(--line);border-radius:5px;font-size:11px;color:var(--ink);background:#fff" /></div>`
+      : "";
     return `<label style="display:flex;align-items:center;gap:9px;padding:8px 2px;border-top:1px solid var(--line);font-size:12.5px;${r.hasCode ? "cursor:pointer" : "opacity:.6"}">` +
       `<input type="checkbox" ${r.watched ? "checked" : ""} ${r.hasCode ? `onclick="monitorWatchOne('${esc(r.code)}','${isBank ? "bank" : "webank"}')"` : "disabled"}
        style="width:17px;height:17px;flex:none" />` +
       `<span style="flex:1;min-width:0"><b style="font-weight:600">${esc(r.name)}</b>` +
-      `<div class="muted" style="font-size:11px">${sub}</div></span>` +
+      `<div class="muted" style="font-size:11px">${sub}</div>${thrInput}</span>` +
       `<span style="flex:none;text-align:right"><b>${esc(r.quotaText)}</b>${right}</span></label>`;
   }).join("");
 }
@@ -303,9 +354,20 @@ export function monitorStatusHtml() {
   const okHint = s.lastOk === false
     ? " · 上次抓取失败（下轮自动重试）"
     : (s.lastOk === true ? " · 上次回包成功（ret_code 21400000 · 手机出口可达）" : "");
+  /* v167 服务健康：running=true 但心跳不新鲜 → 疑似服务被系统杀掉，提示重启。 */
+  let health = "";
+  if (s.running && s.heartbeatFresh === false) {
+    const age = Number(s.serviceAgeMs);
+    health = ` · <b style="color:#c0392b">服务疑似被杀（${
+      Number.isFinite(age) && age > 0 ? Math.round(age / 1000) + " 秒未心跳" : "心跳超时"
+    }），请停止后重新开启</b>`;
+  } else if (s.running && s.heartbeatFresh === true) {
+    health = " · 心跳正常";
+  }
+  const interval = Number(s.dynamicIntervalSec) || Number(s.intervalSec) || 15;
   return `<div class="note ${s.running ? "b" : ""}">${s.running ? "● 监控运行中" : "○ 未启动"} · 关注 ${Number(s.watchCount) || 0} 只` +
-    ` · 轮询 ${Number(s.intervalSec) || 15} 秒 · 最近检查 ${last}` +
-    `${okHint}${MONITOR_ST.busy ? " · 处理中…" : ""}</div>`;
+    ` · 轮询 ${interval} 秒 · 最近检查 ${last}` +
+    `${okHint}${health}${MONITOR_ST.busy ? " · 处理中…" : ""}</div>`;
 }
 export function monitorLogHtml() {
   const s = MONITOR_ST.status;
@@ -319,9 +381,21 @@ export function monitorLogHtml() {
 }
 export function renderMonitorMain() {
   const cfg = monitorCfgLoad();
-  const th = $("monThreshold"), q = $("monQuiet");
+  const th = $("monThreshold"), q = $("monQuiet"), dn = $("monDeepNight");
   if (th && document.activeElement !== th) th.value = String(cfg.threshold);
   if (q && document.activeElement !== q) q.value = cfg.quietHours;
+  if (dn && document.activeElement !== dn) dn.value = cfg.deepNightHours || "00:00-06:00";
+  /* v167 回填告警规则 / 穿透开关：配置是真源，每次渲染按 cfg 校正（不在焦点时才写）。 */
+  const ruleMap = { monRuleSoldout: "soldout", monRuleQuotaDown: "quotaDown", monRuleStatus: "status" };
+  for (const id of Object.keys(ruleMap)) {
+    const el = $(id);
+    if (el) el.checked = !!cfg.rules[ruleMap[id]];
+  }
+  const bypassMap = { monBypassOn: "开售", monBypassSoldout: "售罄" };
+  for (const id of Object.keys(bypassMap)) {
+    const el = $(id);
+    if (el) el.checked = (cfg.quietBypass || []).includes(bypassMap[id]);
+  }
   const wc = $("monWatchCount"); if (wc) wc.textContent = cfg.watch.length + " 只";
   const pb = $("monPool"); if (pb) pb.innerHTML = monitorPoolHtml();
   const sb = $("monStatus"); if (sb) sb.innerHTML = monitorStatusHtml();

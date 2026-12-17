@@ -103,10 +103,23 @@ import { detectOrg } from "./orgs.js";
 export const WEBANK_CODE_MAX = 100;      /* 单次 GET 携带代码上限（与 Java 侧一致） */
 export const MONITOR_TRADE_SEC = 15;     /* 交易时段 09:00-17:00 轮询间隔 */
 export const MONITOR_IDLE_SEC = 300;     /* 非交易时段降频（省电，不暂停） */
-export const MONITOR_WATCH_MAX = 100;    /* 我的产品池关注上限 */
+export const MONITOR_WATCH_MAX = 200;    /* 我的产品池关注上限（v167：100→200，分批 GET 规避单条 URL 超限） */
 export const MONITOR_MIN_THRESHOLD = 1000;  /* 参考额度阈值下限（元） */
 export const MONITOR_DEF_THRESHOLD = 10000; /* 默认阈值（元） */
 export const MONITOR_CFG_KEY = "licai_monitor_cfg_v1";
+
+/* v167 动态轮询三档：活跃组沿用交易 15s，静默组 60s，深夜 10min。
+   与 Java MonitorCtl 的同名常量一一对应，改一处必须两处一起改。 */
+export const MONITOR_QUIET_SEC = 60;
+export const MONITOR_DEEP_NIGHT_SEC = 600;
+export const MONITOR_DEEP_NIGHT_HOURS = "00:00-06:00";
+/* 告警类型白名单（rules 开关与免打扰穿透列表都用它校验，杜绝脏字符串落配置） */
+export const ALERT_KINDS = ["开售", "售罄", "额度", "额度回落", "状态异动", "披露更新", "额度变化"];
+/* 新增告警类型默认关闭：避免默认打扰，用户按需在监控页打开（设计方案 §5-3 建议） */
+export const ALERT_RULES_DEFAULT = Object.freeze({
+  on: true, soldout: false, quota: true, quotaDown: false, status: false,
+  bankNav: true, bankQuota: true,
+});
 
 function toMin(hhmm) {
   const m = /^(\d{2}):(\d{2})$/.exec(String(hhmm == null ? "" : hhmm));
@@ -146,15 +159,52 @@ export function normMonitorCfg(cfg) {
   }
   let threshold = Math.round(Number(c.threshold));
   if (!Number.isFinite(threshold) || threshold < MONITOR_MIN_THRESHOLD) threshold = MONITOR_DEF_THRESHOLD;
+  /* v167 分级阈值：thresholds[code] 覆盖全局；只收白名单码 + ≥下限的有限数值。 */
+  const thresholds = {};
+  if (c.thresholds && typeof c.thresholds === "object" && !Array.isArray(c.thresholds)) {
+    for (const k of Object.keys(c.thresholds)) {
+      const code = String(k).trim().toUpperCase();
+      if (!CODE_OK.test(code)) continue;
+      let v = Math.round(Number(c.thresholds[k]));
+      if (Number.isFinite(v) && v >= MONITOR_MIN_THRESHOLD) thresholds[code] = v;
+    }
+  }
+  /* v167 告警规则开关：缺省用 ALERT_RULES_DEFAULT（新增类型默认关，兼容旧配置）。 */
+  const rules = {};
+  for (const key of Object.keys(ALERT_RULES_DEFAULT)) {
+    rules[key] = (c.rules && typeof c.rules[key] === "boolean")
+      ? c.rules[key] : ALERT_RULES_DEFAULT[key];
+  }
+  /* v167 免打扰穿透白名单：只收 ALERT_KINDS；空数组表示无穿透（旧行为）。 */
+  const quietBypass = [];
+  if (Array.isArray(c.quietBypass)) {
+    for (const k of c.quietBypass) {
+      const s = String(k == null ? "" : k).trim();
+      if (ALERT_KINDS.includes(s) && !quietBypass.includes(s)) quietBypass.push(s);
+    }
+  }
   let quietHours = String(c.quietHours == null ? "" : c.quietHours).trim();
   if (!/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(quietHours) || toMin(quietHours.slice(0, 5)) < 0 || toMin(quietHours.slice(6)) < 0) {
     quietHours = "00:00-01:00";
+  }
+  let deepNightHours = String(c.deepNightHours == null ? "" : c.deepNightHours).trim();
+  if (!/^\d{2}:\d{2}-\d{2}:\d{2}$/.test(deepNightHours) || toMin(deepNightHours.slice(0, 5)) < 0 || toMin(deepNightHours.slice(6)) < 0) {
+    deepNightHours = MONITOR_DEEP_NIGHT_HOURS;
   }
   let tradeFrom = String(c.tradeFrom == null ? "" : c.tradeFrom).trim();
   let tradeTo = String(c.tradeTo == null ? "" : c.tradeTo).trim();
   if (toMin(tradeFrom) < 0) tradeFrom = "09:00";
   if (toMin(tradeTo) < 0) tradeTo = "17:00";
-  return { watch, bankWatch, threshold, quietHours, tradeFrom, tradeTo };
+  /* thresholds 是 dict 不是数组，返回对象新增字段不影响既有解构测试（逐字段断言）。 */
+  return { watch, bankWatch, threshold, thresholds, rules, quietBypass, quietHours, deepNightHours, tradeFrom, tradeTo };
+}
+
+/** v167 单产品有效阈值：优先分级覆盖，回落全局。 */
+export function thresholdFor(cfg, code) {
+  const c = cfg && cfg.thresholds && typeof cfg.thresholds === "object" ? cfg.thresholds : {};
+  const k = String(code == null ? "" : code).trim().toUpperCase();
+  const v = Math.round(Number(c[k]));
+  return Number.isFinite(v) && v >= MONITOR_MIN_THRESHOLD ? v : (cfg && Number(cfg.threshold)) || MONITOR_DEF_THRESHOLD;
 }
 
 /** 免打扰判定，支持跨午夜（如 23:00-07:00）。 */
@@ -294,7 +344,10 @@ export function webankRows(ledger, snapshot, watch) {
 /** 图三通知文案模板（网页日志与 Java 系统通知共用同一口径）。
  *  kind: "额度" | "开售"；quota: 元或 null；iso: 东八区 ISO 时间串。 */
 export function notifyBody(name, code, kind, quota, iso) {
-  const head = kind === "开售" ? "已开售；" : "有参考额度；";
+  /* v167：只扩 kind→head 映射；"开售"/"额度"两档文案逐字不变（既有断言锁死）。 */
+  const HEADS = { "开售": "已开售；", "额度": "有参考额度；", "售罄": "已售罄；",
+    "额度回落": "参考额度回落；", "状态异动": "销售状态变化；" };
+  const head = HEADS[kind] || "有参考额度；";
   const amount = quota == null ? "参考额度 不限额度" : "参考额度 " + fmtYuan(quota) + " 元";
   return `${name}（${code}）\n${head}${amount}\n检查时间：${iso}\n` +
     "匿名货架参考值，不代表个人可购买；请在微众 App核对。";
@@ -314,25 +367,57 @@ export function webankAlerts(snapshot, cfg, prev, hhmm, iso) {
   const state = {};
   const out = [];
   const pushed = new Set();
+  /* 首轮基线摘要：与 alerts 分开，首轮 alerts 恒空（不推历史），但给一条「当前状态摘要」
+     让用户立刻知道基线（设计方案 §3.3③，解决「已开售永不推」）。 */
+  const summary = { onSale: 0, hasQuota: 0, total: 0 };
   const src = (snapshot && snapshot.ok && Array.isArray(snapshot.products)) ? snapshot.products : [];
   for (const p of src) {
     if (!w.has(p.code)) continue;
+    const thr = thresholdFor(c, p.code);
     state[p.code] = { saleStatus: p.saleStatus, availQuota: p.availQuota };
+    summary.total++;
+    if (p.saleStatus === SALE_ON) summary.onSale++;
+    if (Number(p.availQuota) >= thr) summary.hasQuota++;
     if (!hasPrev) continue;
     const old = prev[p.code] || {};
-    /* A 轨：状态跃迁到在售可购买（12） */
-    const becameOn = p.saleStatus === SALE_ON && old.saleStatus !== SALE_ON
-      && old.saleStatus != null && old.saleStatus !== "";
-    /* B 轨：参考额度跨阈值（上一轮低于阈值的数值/缺失/0 → 本轮 ≥ 阈值） */
-    const wasBelow = !(Number(old.availQuota) >= c.threshold);
-    const nowAbove = Number(p.availQuota) >= c.threshold;
+    const oldSale = old.saleStatus, newSale = p.saleStatus;
+    const oldQ = Number(old.availQuota), newQ = Number(p.availQuota);
+    const oldHasQ = old.availQuota != null && Number.isFinite(oldQ);
+    const newHasQ = p.availQuota != null && Number.isFinite(newQ);
+    /* A 轨（rules.on，默认开）：状态从非 12 跃迁到 12 */
+    const becameOn = c.rules.on && newSale === SALE_ON && oldSale !== SALE_ON
+      && oldSale != null && oldSale !== "";
+    /* B 轨（rules.quota，默认开）：参考额度从 <阈值 跨到 ≥阈值 */
+    const wasBelow = !(oldHasQ && oldQ >= thr);
+    const nowAbove = newHasQ && newQ >= thr;
+    const quotaUp = c.rules.quota && wasBelow && nowAbove;
+    /* A2（rules.soldout，默认关）：从在售/非售罄 跃迁到 13 售罄 */
+    const becameOff = c.rules.soldout && newSale === SALE_OFF
+      && (oldSale === SALE_ON || (oldSale != null && oldSale !== "" && oldSale !== SALE_OFF));
+    /* B2（rules.quotaDown，默认关）：从 ≥阈值 回落到 <阈值 或归零/缺失 */
+    const quotaDown = c.rules.quotaDown && oldHasQ && oldQ >= thr
+      && (!newHasQ || newQ < thr);
+    /* D（rules.status，默认关）：sale 其余原值（14/02…）变化，保留原值不臆造 */
+    const isKnown = s => s === SALE_ON || s === SALE_OFF;
+    const statusDrift = c.rules.status && oldSale != null && oldSale !== "" && newSale
+      && !isKnown(oldSale) && !isKnown(newSale) && oldSale !== newSale;
     let kind = "", text = "", quota = p.availQuota;
+    /* 每 code 每轮最多一条，优先级：开售 > 额度到量 > 售罄 > 额度回落 > 状态异动 */
     if (becameOn) {
       kind = "开售";
-      text = `已开售（状态 ${old.saleStatus}→${SALE_ON}），参考额度 ${quota == null ? "不限额度" : fmtQuota(quota)}`;
-    } else if (wasBelow && nowAbove) {
+      text = `已开售（状态 ${oldSale}→${SALE_ON}），参考额度 ${quota == null ? "不限额度" : fmtQuota(quota)}`;
+    } else if (quotaUp) {
       kind = "额度";
-      text = `有参考额度 ${fmtQuota(quota)}，已达阈值 ${fmtQuota(c.threshold)}`;
+      text = `有参考额度 ${fmtQuota(quota)}，已达阈值 ${fmtQuota(thr)}`;
+    } else if (becameOff) {
+      kind = "售罄";
+      text = `已售罄（状态 ${oldSale}→${SALE_OFF}）`;
+    } else if (quotaDown) {
+      kind = "额度回落";
+      text = `参考额度回落 ${fmtQuota(oldQ)}→${quota == null ? "不限额度(0)" : fmtQuota(quota)}（低于阈值 ${fmtQuota(thr)}）`;
+    } else if (statusDrift) {
+      kind = "状态异动";
+      text = `销售状态原值变化 ${oldSale}→${newSale}（保留原值，请到微众 App 核对）`;
     }
     if (!kind || pushed.has(p.code)) continue;
     pushed.add(p.code);
@@ -342,8 +427,28 @@ export function webankAlerts(snapshot, cfg, prev, hhmm, iso) {
       body: notifyBody(p.name, p.code, kind, quota, iso),
     });
   }
-  const quiet = inQuiet(hhmm == null ? "12:00" : hhmm, c.quietHours);
-  return { alerts: quiet ? [] : out, suppressed: quiet ? out.length : 0, state };
+  const now = hhmm == null ? "12:00" : hhmm;
+  const quiet = inQuiet(now, c.quietHours);
+  const bypass = new Set(c.quietBypass);
+  /* 免打扰压推送：quietBypass 里的类型可穿透；无论压否 state 都照常推进。 */
+  const alerts = !quiet ? out : out.filter(a => bypass.has(a.kind));
+  return { alerts, suppressed: quiet ? out.length - alerts.length : 0, state, summary };
+}
+
+/** v167 摘要文案（首轮基线 / 手动刷新给一句话，不推历史告警）。 */
+export function monitorSummaryText(summary) {
+  const s = summary || {};
+  return `当前状态：${Number(s.onSale) || 0} 只在售 · ${Number(s.hasQuota) || 0} 只有参考额度（关注 ${Number(s.total) || 0} 只）`;
+}
+
+/** v167 动态轮询档位：活跃组 15s、静默组 60s、深夜 10min。
+ *  active（近期有告警/临近开售）优先；否则按 deepNightHours → 交易时段 → 静默。
+ *  既有 pollIntervalSec 保持原双档语义不动，本函数是新增的可选增强。 */
+export function dynamicPollIntervalSec(hhmm, cfg, active) {
+  const c = normMonitorCfg(cfg);
+  if (active === true) return MONITOR_TRADE_SEC;             /* 活跃组 15s */
+  if (inQuiet(hhmm == null ? "12:00" : hhmm, c.deepNightHours)) return MONITOR_DEEP_NIGHT_SEC; /* 深夜 10min */
+  return MONITOR_QUIET_SEC;                                  /* 静默组（含交易时段未激活）60s */
 }
 
 /** Java 前台服务 status 回包整包校验（snapshot 可选）。 */

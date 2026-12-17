@@ -15,9 +15,11 @@ import {
   WEBANK_QUOTA_URL, WEBANK_OK_CODE, SALE_ON, SALE_OFF, WEBANK_CODE_MAX,
   MONITOR_TRADE_SEC, MONITOR_IDLE_SEC, MONITOR_WATCH_MAX,
   MONITOR_MIN_THRESHOLD, MONITOR_DEF_THRESHOLD, MONITOR_CFG_KEY,
+  MONITOR_QUIET_SEC, MONITOR_DEEP_NIGHT_SEC, ALERT_KINDS, ALERT_RULES_DEFAULT,
   normMonitorCfg, inQuiet, inTrade, pollIntervalSec, fmtQuota, fmtYuan,
   buildWebankUrl, parseWebank, saleText, webankRows, notifyBody,
-  webankAlerts, validateMonitorStatus,
+  webankAlerts, validateMonitorStatus, thresholdFor, monitorSummaryText,
+  dynamicPollIntervalSec,
 } from "../js/core/quota.js";
 
 const app = readFileSync(new URL("../app.js", import.meta.url), "utf8");
@@ -168,7 +170,7 @@ test("v128 常量：微众接口 URL / 成功码 / 两态状态码 / 轮询 / �
   assert.equal(WEBANK_CODE_MAX, 100);
   assert.equal(MONITOR_TRADE_SEC, 15);
   assert.equal(MONITOR_IDLE_SEC, 300);
-  assert.equal(MONITOR_WATCH_MAX, 100);
+  assert.equal(MONITOR_WATCH_MAX, 200, "v167：关注上限 100→200");
   assert.equal(MONITOR_MIN_THRESHOLD, 1000);
   assert.equal(MONITOR_DEF_THRESHOLD, 10000);
   assert.equal(MONITOR_CFG_KEY, "licai_monitor_cfg_v1");
@@ -193,8 +195,8 @@ test("normMonitorCfg：watch 去重/限量/白名单，阈值下限，时段格�
   assert.equal(ok.tradeTo, "18:00");
   assert.deepEqual(normMonitorCfg(null).watch, []);
   assert.equal(normMonitorCfg("x").threshold, MONITOR_DEF_THRESHOLD);
-  assert.equal(normMonitorCfg({ watch: Array.from({ length: 150 }, (_, i) => "C" + i) }).watch.length,
-    MONITOR_WATCH_MAX, "关注不许超过上限 100");
+  assert.equal(normMonitorCfg({ watch: Array.from({ length: MONITOR_WATCH_MAX + 50 }, (_, i) => "C" + i) }).watch.length,
+    MONITOR_WATCH_MAX, "关注不许超过上限（v167 起 200）");
 });
 
 test("inQuiet：同日区间 / 跨午夜 / 右开边界 / 非法输入都不误判", () => {
@@ -481,7 +483,7 @@ test("v128 独立页：四段式正式监控 UI + 微众/免责口径 + 第 5 ta
     assert.ok(html.includes(`onclick="${fn}"`), `缺 ${fn} 入口`);
   }
   const cfgSaveHits = (html.match(/onchange="monitorCfgSave\(\)"/g) || []).length;
-  assert.equal(cfgSaveHits, 2, "阈值与免打扰两个 input 都要绑 monitorCfgSave");
+  assert.equal(cfgSaveHits, 3, "阈值/免打扰/深夜三个 input 都绑 monitorCfgSave（v167 增深夜）");
   assert.match(html, /不等于<\/b>登录微众 App 后个人实际可买额度/, "免责：匿名货架参考值≠个人可买额度");
   assert.match(html, /数据源为微众银行公开匿名接口/, "数据源口径");
   assert.match(html, /每 15 秒查一次/, "后台常驻归 Java 前台服务");
@@ -496,4 +498,109 @@ test("v128 版本钉子：APP_VER 与 CACHE 动态同版本、SHELL 收 quota.js
   assert.equal(ver, cache, "v128 版本钉子必须同步");
   assert.match(sw, /"\.\/js\/core\/quota\.js"/, "复用同一模块，import 闭包不能漏进 SHELL");
   assert.match(pkg.scripts.test, /tests\/\*\.test\.mjs/, "npm test 走通配，磁盘目录即唯一清单");
+});
+
+/* ═══════════════ v167 监控增强（批次 B / B1-a）═══════════════ */
+test("v167 normMonitorCfg：thresholds 分级阈值/rules 开关/quietBypass 穿透/deepNightHours 格式兜底", () => {
+  const c = normMonitorCfg({
+    thresholds: { abcd1: 5000, "BAD!": 20, OK2: 800, LOW3: 999 },
+    rules: { soldout: true, on: false, junk: true },
+    quietBypass: ["开售", "伪类型", "开售", "售罄"],
+    deepNightHours: "25:99-xx",
+  });
+  assert.deepEqual(c.thresholds, { ABCD1: 5000 }, "分级阈值：码归一、低于下限/非法码剔除");
+  assert.equal(c.rules.on, false, "rules 显式 false 覆盖默认开");
+  assert.equal(c.rules.soldout, true, "rules 显式 true 覆盖默认关");
+  assert.equal(c.rules.quota, true, "未给的 rules 用默认（额度到量默认开）");
+  assert.equal(Object.keys(c.rules).length, Object.keys(ALERT_RULES_DEFAULT).length, "rules 不含脏字段");
+  assert.deepEqual(c.quietBypass, ["开售", "售罄"], "穿透白名单去重+过滤非法类型");
+  assert.equal(c.deepNightHours, "00:00-06:00", "深夜时段非法回落默认");
+  assert.deepEqual(normMonitorCfg(null).thresholds, {}, "空配置分级阈值为空对象");
+  assert.deepEqual(normMonitorCfg(null).quietBypass, []);
+});
+
+test("v167 thresholdFor：分级覆盖优先，回落全局/默认", () => {
+  const cfg = { threshold: 10000, thresholds: { ABCD1: 50000, BAD: 5 } };
+  assert.equal(thresholdFor(cfg, "abcd1"), 50000, "单产品阈值覆盖全局");
+  assert.equal(thresholdFor(cfg, "ZZZ"), 10000, "未覆盖回落全局");
+  assert.equal(thresholdFor(null, "ABCD1"), MONITOR_DEF_THRESHOLD, "无配置回落默认");
+});
+
+test("v167 webankAlerts 首轮基线摘要走 summary，alerts 仍空（不推历史）", () => {
+  const snap = parseWebank(goodWebank());
+  const r = webankAlerts(snap, { watch: ["PNHY260395A", "YJ01251204A"], threshold: 10000 },
+    {}, "12:00", "2026-11-12T12:00:00+08:00");
+  assert.equal(r.alerts.length, 0, "首轮 alerts 必须仍空（旧断言兼容）");
+  assert.equal(r.summary.total, 2);
+  assert.equal(r.summary.onSale, 1, "YJ 在售 12");
+  assert.equal(r.summary.hasQuota, 1, "PNHY 60万 ≥ 阈值");
+  assert.match(monitorSummaryText(r.summary), /1 只在售 · 1 只有参考额度/);
+});
+
+test("v167 webankAlerts 新告警类型默认关：售罄/回落/状态异动不推", () => {
+  /* 上一轮在售有额度/状态14，本轮分别售罄/额度归零/状态变02 —— 默认全关不推 */
+  const prev = {
+    A: { saleStatus: "12", availQuota: 50000 },
+    B: { saleStatus: "12", availQuota: 50000 },
+    C: { saleStatus: "14", availQuota: null },
+  };
+  const cur = parseWebank({ ret_code: "21400000", ret_data: { list: [
+    { product_code: "A", product_name: "A", sale_status: "13", buy_status_factor: { avail_quota: 50000 } },
+    { product_code: "B", product_name: "B", sale_status: "12", buy_status_factor: { avail_quota: 0 } },
+    { product_code: "C", product_name: "C", sale_status: "02", buy_status_factor: {} },
+  ] } });
+  const cfg = { watch: ["A", "B", "C"], threshold: 10000 };
+  const off = webankAlerts(cur, cfg, prev, "12:00", "iso");
+  assert.deepEqual(off.alerts.map(a => a.kind), [], "新增三类默认关闭，不打扰");
+  const on = webankAlerts(cur,
+    { ...cfg, rules: { soldout: true, quotaDown: true, status: true } }, prev, "12:00", "iso");
+  const kinds = on.alerts.map(a => a.kind).sort();
+  assert.deepEqual(kinds, ["售罄", "状态异动", "额度回落"], "打开规则后三类各自的边沿命中");
+});
+
+test("v167 webankAlerts 免打扰穿透：quietBypass 类型照推，其余压制且 state 推进", () => {
+  const prev = { X: { saleStatus: "13", availQuota: 0 }, Y: { saleStatus: "13", availQuota: 0 } };
+  const cur = parseWebank({ ret_code: "21400000", ret_data: { list: [
+    { product_code: "X", product_name: "X", sale_status: "12", buy_status_factor: {} },
+    { product_code: "Y", product_name: "Y", sale_status: "12", buy_status_factor: {} },
+  ] } });
+  const r = webankAlerts(cur,
+    { watch: ["X", "Y"], threshold: 10000, quietHours: "00:00-01:00", quietBypass: ["开售"] },
+    prev, "00:30", "iso");
+  assert.equal(r.alerts.length, 2, "开售穿透免打扰全推");
+  assert.equal(r.suppressed, 0);
+  const r2 = webankAlerts(cur,
+    { watch: ["X", "Y"], threshold: 10000, quietHours: "00:00-01:00" }, prev, "00:30", "iso");
+  assert.equal(r2.alerts.length, 0, "无穿透清空");
+  assert.equal(r2.suppressed, 2);
+  assert.equal(r2.state.X.saleStatus, "12", "压制也照常推进基线");
+});
+
+test("v167 dynamicPollIntervalSec：活跃15s / 深夜600s / 交易60s / 非交易60s", () => {
+  const cfg = { tradeFrom: "09:00", tradeTo: "17:00" };
+  assert.equal(dynamicPollIntervalSec("02:00", cfg, true), MONITOR_TRADE_SEC, "活跃组穿透时段优先15s");
+  assert.equal(dynamicPollIntervalSec("02:00", cfg, false), MONITOR_DEEP_NIGHT_SEC, "深夜10min");
+  assert.equal(dynamicPollIntervalSec("10:00", cfg, false), MONITOR_QUIET_SEC, "交易静默组60s");
+  assert.equal(dynamicPollIntervalSec("20:00", cfg, false), MONITOR_QUIET_SEC, "非交易非深夜60s");
+});
+
+test("v167 WEB 接线：告警类型开关/穿透/深夜/分级阈值/服务健康控件齐备且走 window 桥", () => {
+  for (const id of ["monDeepNight", "monRuleSoldout", "monRuleQuotaDown", "monRuleStatus",
+                    "monBypassOn", "monBypassSoldout"]) {
+    assert.ok(html.includes(`id="${id}"`), `缺 v167 控件 ${id}`);
+  }
+  assert.match(html, /onchange="monitorAlertRuleToggle\('soldout',this\.checked\)"/,
+    "售罄开关走规则切换入口");
+  assert.match(html, /onchange="monitorBypassToggle\('开售',this\.checked\)"/,
+    "穿透开关走 bypass 入口");
+  assert.match(html, /开售 \/ 额度到量默认开/, "默认策略说明");
+  /* 三项新函数挂 window 桥（静态扫描只认 app.js 字面量）。 */
+  assert.match(app, /monitorAlertRuleToggle, monitorBypassToggle, monitorThresholdSet,/,
+    "v167 三个新入口已挂 window 桥");
+  /* 服务健康展示 + 动态间隔 + 分级阈值输入。 */
+  assert.match(mon, /heartbeatFresh === false/, "服务疑似被杀提示");
+  assert.match(mon, /dynamicIntervalSec/, "动态轮询间隔展示");
+  assert.ok(mon.includes("monitorThresholdSet('") && mon.includes("',this.value)\""),
+    "产品行有分级阈值输入且走 monitorThresholdSet");
+  assert.match(mon, /monitorSummaryText/, "首轮摘要文案能力已引入");
 });
