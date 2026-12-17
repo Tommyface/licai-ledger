@@ -42,6 +42,13 @@ const MONITOR_ST = {
 };
 let _monBooted = false;
 
+/* 只读状态视图：货架排行（v160）需要读快照与运行状态，但不应拿到可变的 MONITOR_ST
+   本体。用 getter 而非导出对象，保持状态真源留在模块内；返回引用仅供读取，勿改写。 */
+/** @returns {any|null} parseWebank 快照（{ok, products:[...]}），未取到为 null */
+export function monitorSnapshot() { return MONITOR_ST.snapshot; }
+/** @returns {any|null} 服务状态（{running,...}），未取到为 null */
+export function monitorStatusView() { return MONITOR_ST.status; }
+
 export function monitorCfgLoad() {
   if (MONITOR_ST.cfg) return MONITOR_ST.cfg;
   try {

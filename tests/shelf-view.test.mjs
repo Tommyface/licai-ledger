@@ -2,7 +2,10 @@
    守住「缺值显示—、售罄/无快照如实标、关注星可点、两档视图都产出」四件事。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { shelfCardsHtml, shelfTableHtml, shelfWatchHtml, TABLE_SORT_KEY } from "../js/ui/shelf-rank-view.js";
+
+const appSrc = readFileSync(new URL("../app.js", import.meta.url), "utf8");
 
 const fmt = {
   pct: (v) => (v === null ? "—" : (v * 100).toFixed(2) + "%"),
@@ -64,4 +67,17 @@ test("空行：两档视图都给空态，不抛异常", () => {
 test("TABLE_SORT_KEY：status/quota 映射到合成行字段", () => {
   assert.equal(TABLE_SORT_KEY.status, "saleStatus");
   assert.equal(TABLE_SORT_KEY.quota, "availQuota");
+});
+
+/* 回归锁（v162）：货架排行曾因 shelfAllRows 调用 monitorCfgLoad、读 MONITOR_ST.snapshot/status
+   却漏写 import，渲染即抛 ReferenceError，整页数据空白 + 按钮无反应。静态门禁（import 链接、
+   tsc jsconfig 排除 app.js）都没拦住，只有真机渲染能暴露。这里把「跨模块符号必须已导入、
+   不得裸用模块内部状态」钉成断言，防止再犯。 */
+test("货架排行跨模块符号：monitorCfgLoad/monitorSnapshot/monitorStatusView 必须已导入，且无裸 MONITOR_ST", () => {
+  const imp = appSrc.match(/import\s*\{[^}]*\}\s*from\s*"\.\/js\/domain\/monitor\.js"/s);
+  assert.ok(imp, "app.js 应从 monitor.js 具名导入");
+  for (const name of ["monitorCfgLoad", "monitorSnapshot", "monitorStatusView"]) {
+    assert.ok(new RegExp(String.raw`\b${name}\b`).test(imp[0]), `${name} 必须在 monitor.js 导入清单里`);
+  }
+  assert.ok(!/MONITOR_ST\s*[.[]/.test(appSrc), "app.js 不得裸用模块内部状态 MONITOR_ST（会 ReferenceError）");
 });

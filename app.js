@@ -112,8 +112,8 @@ import { DISC_STATUS_TEXT, discStatusText, holdingsCard, discCard, openDisc, sav
   from "./js/domain/disc-config.js";
 /* P1-W1 第五刀：v128 正式监控整块迁到 monitor.js；7 个入口函数挂 window 桥接表，
    renderMonitor 供 go() 调用，_navDone 走 setMonitorDeps 注入。 */
-import { monitorCfgSave, monitorRefresh, monitorStart, monitorStop, monitorWatchAll,
-  monitorWatchNone, monitorWatchOne, renderMonitor, setMonitorDeps } from "./js/domain/monitor.js";
+import { monitorCfgLoad, monitorCfgSave, monitorRefresh, monitorStart, monitorStop, monitorWatchAll,
+  monitorWatchNone, monitorWatchOne, monitorSnapshot, monitorStatusView, renderMonitor, setMonitorDeps } from "./js/domain/monitor.js";
 /* 货架排行（产品页）：数据合成/筛选/排序纯函数 + 纯模板渲染层。
    数据以账本净值为准，货架静态索引只做字段增强，销售状态/额度取监控快照，
    缺值一律诚实留「—」。渲染层只吃合成行 + 格式化函数，不碰 DOM。 */
@@ -135,7 +135,7 @@ const LS_BD = "licai.bdCols";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v161";
+const APP_VER = "v162";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -1010,7 +1010,7 @@ function shelfAllRows() {
   const cfg = monitorCfgLoad();
   return shelfRows({
     shelf: WEBANK_SHELF, products: DATA.products,
-    snapshot: MONITOR_ST.snapshot, watch: cfg.watch,
+    snapshot: monitorSnapshot(), watch: cfg.watch,
     metrics: shelfMetrics, label: prodLabel,
   });
 }
@@ -1034,7 +1034,7 @@ function renderShelf() {
   if ($("shelfWatchCount")) $("shelfWatchCount").textContent = watched.length + " 只";
   if ($("shelfWatch")) $("shelfWatch").innerHTML = shelfWatchHtml(all, SHELF_FMT);
   /* 状态徽章：监控是否在跑 */
-  const st = MONITOR_ST.status;
+  const st = monitorStatusView();
   if ($("shelfRunBadge")) {
     $("shelfRunBadge").textContent = st && st.running ? "● 监控中" : "○ 未启动";
     $("shelfRunBadge").className = "shelf-run " + (st && st.running ? "on" : "");
@@ -1043,8 +1043,11 @@ function renderShelf() {
   const chips = UI.shelfDim === "period" ? shelfPeriodChips(all) : shelfClassChips(all);
   const labelOf = (k) => UI.shelfDim === "period" ? PERIOD_LABEL[k] : CLS_LABEL[k];
   if ($("shelfChips")) {
+    /* 「全部」入口固定放首位且只出现一次：shelfClassChips 自带 all 首项、shelfPeriodChips 不带，
+       统一在这里过滤后再拼，避免形态维度出现两个「全部 N」、期限维度没有「全部」。 */
     $("shelfChips").innerHTML = `<button class="chip${UI.shelfCls === "all" ? " on" : ""}" onclick="setShelfCls('all')">全部 ${all.length}</button>`
-      + chips.map(c => `<button class="chip${UI.shelfCls === c.key ? " on" : ""}" onclick="setShelfCls('${c.key}')">${esc(labelOf(c.key) || c.key)} ${c.n}</button>`).join("");
+      + chips.filter(c => c.key !== "all").map(c =>
+        `<button class="chip${UI.shelfCls === c.key ? " on" : ""}" onclick="setShelfCls('${c.key}')">${esc(labelOf(c.key) || c.key)} ${c.n}</button>`).join("");
   }
   if ($("shelfDimCls")) $("shelfDimCls").classList.toggle("on", UI.shelfDim === "cls");
   if ($("shelfDimPeriod")) $("shelfDimPeriod").classList.toggle("on", UI.shelfDim === "period");
