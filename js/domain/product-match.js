@@ -89,3 +89,140 @@ export function matchProductByCode(input, products, shelf) {
   }
   return empty;
 }
+
+/* ============================================================
+   v165 任务一①：分级匹配引擎 matchProductTiered
+   ------------------------------------------------------------
+   在 matchProductByCode（精确码单一判据）之上叠置信度分级：
+     T0 exact-reg   登记编码精确 → 本机（含云端档案）      score 1.0 自动回填
+     T1 exact-shelf 产品代码精确 → 微众货架（v164 主渠道）  score 1.0 自动回填+落库
+     T2 exact-local 产品代码精确 → 本机档案                score 1.0 自动回填
+     T3 alias       名称/机构精确（规范化）→ 唯一候选        score 0.8 自动回填唯一；多候选→出候选
+     T4 fuzzy       名称包含 + 机构佐证 → 本机/货架          score 0.5 只出候选，绝不自动写
+     T5 none        未命中                                score 0   引导填代码/走抓取
+   score >= AUTO_THRESHOLD(0.8) 自动回填；0<score<0.8 只出 candidates 供点选。
+   铁律：T4 低置信不猜码、不臆造；点选后视为用户手工值（app 层负责）。
+   纯函数、零 DOM、零 IO，node --test 直接可执行。
+   ============================================================ */
+
+/** 名称规范化：去空白/括号/常见后缀，用于 alias/fuzzy；只对中文名做轻量归一。 */
+function normName(s) {
+  return String(s == null ? "" : s).toUpperCase()
+    .replace(/[\s（）()·・\-—_]/g, "")
+    .replace(/理财产品|理财|持有期|持有|号|人民币|第/g, "");
+}
+/** 机构规范化：取前若干字、去「有限责任公司/理财」等尾巴。 */
+function normInst(s) {
+  return String(s == null ? "" : s).toUpperCase()
+    .replace(/[\s（）()·・\-—_]/g, "")
+    .replace(/有限责任公司|有限公司|股份|理财有限责任公司|理财/g, "");
+}
+
+/** 把匹配结果规整成统一形状（Tiered 对外契约）。 */
+function pack(tier, score, source, by, product, rec, fields, candidates) {
+  const hit = score >= 0.8;
+  return {
+    tier, score, source, by,
+    hit,                                  // 是否可自动回填（score>=0.8）
+    matched: score > 0,                   // 是否有任何命中（含仅供候选的低置信）
+    product: product || null, rec: rec || null, fields: fields || null,
+    candidates: candidates || [],
+  };
+}
+
+/**
+ * 分级匹配。输入允许只给部分字段（登记编码/产品代码/名称/机构）。
+ * @param {{regCode?:string, prodCode?:string, name?:string, inst?:string}} input
+ * @param {{products?:any[], shelf?:any, regHints?:any}} sources
+ *   regHints: 云端按名称反查的登记编码候选 { [productId]: {regCode?, candidates?:string[], why?} }
+ * @returns {{tier:string, score:number, source:string, by:string, hit:boolean, matched:boolean,
+ *            product:any, rec:any, fields:any, candidates:any[]}}
+ */
+export function matchProductTiered(input, sources) {
+  const src = sources || {};
+  const reg = norm(input && input.regCode);
+  const code = norm(input && input.prodCode);
+  const name = String((input && input.name) || "").trim();
+  const inst = String((input && input.inst) || "").trim();
+  const list = Array.isArray(src.products) ? src.products : [];
+  const shelfBy = src.shelf && src.shelf.byCode;
+
+  /* T0：登记编码精确 → 本机（含云端档案），最唯一。 */
+  if (reg) {
+    const p = list.find(x => norm(x && (x.regCode || x.code)) === reg);
+    if (p) return pack("exact-reg", 1.0, "local-reg", "regCode", p, null, null, null);
+  }
+  /* T1：产品代码精确 → 微众货架（主渠道，v164 需求③），回填全静态字段含 agents。 */
+  if (code && shelfBy && Object.prototype.hasOwnProperty.call(shelfBy, code)) {
+    const rec = shelfBy[code];
+    return pack("exact-shelf", 1.0, "shelf", "prodCode", null, rec, shelfFields(rec, code), null);
+  }
+  /* T2：产品代码精确 → 本机档案兜底。 */
+  if (code) {
+    const p = list.find(x => norm(x && x.prodCode) === code);
+    if (p) return pack("exact-local", 1.0, "local-code", "prodCode", p, null, null, null);
+  }
+
+  /* 名称/机构都没给 → 无从做 alias/fuzzy。 */
+  const nk = normName(name);
+  const ik = normInst(inst);
+  if (nk.length < 2) return pack("none", 0, "", "", null, null, null, null);
+
+  /* T3 alias：规范化名称完全相等 → 本机唯一候选可自动回填；多候选降级为候选列表。 */
+  const exactNameHits = [];
+  for (const p of list) {
+    if (normName(p && p.name) === nk) {
+      exactNameHits.push({ product: p, source: "local-alias", rec: null, fields: null });
+    }
+  }
+  if (shelfBy) {
+    for (const c of Object.keys(shelfBy)) {
+      const rec = shelfBy[c];
+      if (rec && normName(rec.product_name) === nk) {
+        exactNameHits.push({ product: null, source: "shelf-alias", rec, fields: shelfFields(rec, c) });
+      }
+    }
+  }
+  if (exactNameHits.length === 1) {
+    const h = exactNameHits[0];
+    return pack("alias", 0.8, h.source, "name", h.product, h.rec, h.fields, null);
+  }
+
+  /* T4 fuzzy：名称互相包含（近名）或「名称包含 + 机构佐证」→ 只出候选，绝不自动写。
+     机构一致时给略高分（0.6），仅名称包含 0.5；都低于自动阈值 0.8。 */
+  const fuzzy = [];
+  const consider = (label, product, rec, fields) => fuzzy.push({ label, product, rec, fields });
+  for (const p of list) {
+    const pn = normName(p && p.name);
+    if (!pn || pn.length < 2) continue;
+    const contains = pn.includes(nk) || nk.includes(pn);
+    if (!contains) continue;
+    const instOk = ik && normInst(p && p.inst).includes(ik);
+    consider(String((p && p.name) || "未命名"), p, null, null);
+    fuzzy[fuzzy.length - 1].score = instOk ? 0.6 : 0.5;
+    fuzzy[fuzzy.length - 1].source = instOk ? "local-fuzzy+inst" : "local-fuzzy";
+  }
+  if (shelfBy) {
+    for (const c of Object.keys(shelfBy)) {
+      const rec = shelfBy[c];
+      const rn = normName(rec && rec.product_name);
+      if (!rn || rn.length < 2) continue;
+      if (!(rn.includes(nk) || nk.includes(rn))) continue;
+      consider(String(rec.product_name), null, rec, shelfFields(rec, c));
+      fuzzy[fuzzy.length - 1].score = 0.5;
+      fuzzy[fuzzy.length - 1].source = "shelf-fuzzy";
+    }
+  }
+
+  /* T3 多候选 / T4 候选：都作为「仅供点选」返回。T3 多候选分 0.7（低于自动阈值）。 */
+  const candidates = exactNameHits.length > 1
+    ? exactNameHits.map(h => ({ ...h, score: 0.7 }))
+    : fuzzy;
+  if (candidates.length) {
+    candidates.sort((a, b) => (b.score || 0) - (a.score || 0));
+    const top = candidates.slice(0, 12);
+    return pack(exactNameHits.length > 1 ? "alias-multi" : "fuzzy", top[0].score || 0.5,
+      "candidate", "name", null, null, null, top);
+  }
+  return pack("none", 0, "", "", null, null, null, null);
+}

@@ -5,7 +5,7 @@
    货架静态字段含 agents 代销行（微众银行代销哪个银行）。 */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { matchProductByCode, shelfFields } from "../js/domain/product-match.js";
+import { matchProductByCode, matchProductTiered, shelfFields } from "../js/domain/product-match.js";
 
 const products = [
   { id: "p1", name: "甲产品", prodCode: "A001", regCode: "Z7008926000006", inst: "交银理财" },
@@ -77,4 +77,55 @@ test("shelfFields：agents 去重保序、缺值不臆造", () => {
   assert.equal(f.minBuy, 1);
   assert.equal(f.risk, "2");
   assert.ok(!("establishDate" in f), "没有的字段不写进落库对象");
+});
+
+/* ---- v165 任务一①：分级匹配引擎 matchProductTiered ---- */
+const sources = { products, shelf, regHints: {} };
+
+test("matchProductTiered T0/T1/T2：精确码置信度 1.0，优先级与 matchProductByCode 一致", () => {
+  const t0 = matchProductTiered({ regCode: "z7008926000006" }, sources);
+  assert.equal(t0.tier, "exact-reg"); assert.equal(t0.score, 1); assert.equal(t0.hit, true);
+  assert.equal(t0.product.id, "p1");
+  const t1 = matchProductTiered({ prodCode: "A001" }, sources);
+  assert.equal(t1.tier, "exact-shelf"); assert.equal(t1.source, "shelf");
+  assert.equal(t1.fields.name, "货架甲", "产品代码命中货架优先，取货架静态字段");
+  const t2 = matchProductTiered({ prodCode: "B002" }, sources);
+  assert.equal(t2.tier, "exact-local"); assert.equal(t2.source, "local-code");
+  assert.equal(t2.product.id, "p2");
+});
+
+test("matchProductTiered T3：名称精确命中唯一 → 0.8 自动回填", () => {
+  /* 「甲产品」精确匹配本机 p1，无同名的其它产品 → alias 自动回填。 */
+  const r = matchProductTiered({ name: "甲产品" }, sources);
+  assert.equal(r.tier, "alias"); assert.equal(r.score, 0.8); assert.equal(r.hit, true);
+  assert.equal(r.product.id, "p1");
+});
+
+test("matchProductTiered T3 多候选：同名多个 → 只出候选不自动写", () => {
+  const s2 = { products: [...products, { id: "p3", name: "甲产品", inst: "南银理财" }], shelf, regHints: {} };
+  const r = matchProductTiered({ name: "甲产品" }, s2);
+  assert.equal(r.tier, "alias-multi"); assert.equal(r.hit, false);
+  assert.ok(r.candidates.length >= 2, "同名多个进候选列表");
+});
+
+test("matchProductTiered T4：名称包含 + 机构佐证 → 只出候选，绝不自动写", () => {
+  /* 「甲产」包含于「甲产品」，给本机 p1；带机构「交银」佐证 score 0.6，仍 < 0.8。 */
+  const r = matchProductTiered({ name: "甲产", inst: "交银理财" }, sources);
+  assert.equal(r.tier, "fuzzy"); assert.equal(r.matched, true); assert.equal(r.hit, false);
+  assert.ok(r.candidates.length >= 1);
+  assert.ok(r.candidates[0].score >= 0.6, "机构佐证提高置信但仍不自动写");
+  assert.equal(r.product, null, "低置信不返回自动回填对象");
+});
+
+test("matchProductTiered T5：什么都不给 → none，冷启动不臆造", () => {
+  const r = matchProductTiered({}, sources);
+  assert.equal(r.tier, "none"); assert.equal(r.score, 0); assert.equal(r.hit, false);
+  assert.equal(r.matched, false); assert.equal(r.candidates.length, 0);
+  const r2 = matchProductTiered({ name: "完全不相干的秒杀产品XYZ" }, sources);
+  assert.equal(r2.tier, "none", "无包含关系不臆造候选");
+});
+
+test("matchProductTiered：T0 压过同给的产品代码（登记编码优先，v164 语义延续）", () => {
+  const r = matchProductTiered({ regCode: "C7008926000009", prodCode: "A001" }, sources);
+  assert.equal(r.tier, "exact-reg"); assert.equal(r.product.id, "p2", "登记编码优先于产品代码的货架命中");
 });

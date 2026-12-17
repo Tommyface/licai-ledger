@@ -7,6 +7,11 @@ import { nativeFetchAvailable, bridgeMissingMsg, nativeNavFetch, nativeRulesFetc
 import { aixhubLoggedIn, aixhubCheck, aixhubPurgeLegacy, ledgermeLoggedIn, ledgermeClearNative, ledgermePurgeLegacy, renderAixhub, renderLedgerme, lsSet, lsDel } from "./native-auth.js";
 import { AIX_LS, LGM_LS } from "../core/auth-keys.js";
 import { $, esc, toast } from "../core/util.js";
+/* v165 任务二：源健康度 + 产品分层降频（纯函数模块，批次 A 只做前端决策与提示，
+   源内部顺序下沉属批次 B）。navStatsSummary 复用既有统计模块，不重复造轮子。 */
+import { navStatsSummary } from "./navstats.js";
+import { fetchPlan } from "../domain/fetch-health.js";
+import { scheduleFetch, tierCounts } from "../domain/fetch-tier.js";
 /* B10-EXT-W2：DATA/MANUAL 状态本体在 store.js。保留 getData/setData/getMANUAL/setMANUAL
    这几个本地包装名，函数体内调用点零改动；它们直接读写 store 的 live binding，
    不再由 setFetchDeps 注入 —— 消除状态双向耦合。 */
@@ -237,11 +242,30 @@ export function renderNavSheetRegHints() {
       云端判定时间 ${esc(stampText(lf))}。</div></div></div>`;
 }
 
+const FETCH_AT_LS = "licai.fetchAt.v1";   /* v165：每只产品上次成功抓取时刻（安静产品降频用，仅本机） */
+
 export async function nativeFetchAll(forceExtra) {
   if (_nativeBusy) return;
   /* 本机抓取不依赖 GitHub：没配同步也能抓、能落盘；配了才会在抓到新净值后自动推送 */
-  const list = getData().products.filter(p => fetchStatus(p).ok);
-  if (!list.length) { toast("没有可抓取的产品：请先在「交易」页的产品列表补填产品代码或登记编码"); return; }
+  const candidates = getData().products.filter(p => fetchStatus(p).ok);
+  if (!candidates.length) { toast("没有可抓取的产品：请先在「交易」页的产品列表补填产品代码或登记编码"); return; }
+  /* v165 任务二②：自动轮询时按披露活跃度降频 —— 安静产品（近30天披露<4条）
+     若 12 小时内刚抓过，本轮跳过，减少请求量；手动「立即抓取」(forceExtra) 全抓。
+     冷启动（无净值历史）一律 active，不漏新产品首条。 */
+  let lastFetchAt = {};
+  try { lastFetchAt = JSON.parse(localStorage.getItem(FETCH_AT_LS) || "{}") || {}; } catch (e) { lastFetchAt = {}; }
+  const todayStr = typeof today === "function" ? today() : "";
+  const sched = scheduleFetch(candidates, todayStr, lastFetchAt, !!forceExtra);
+  const list = sched.due;
+  const deferred = sched.deferred;
+  if (!list.length) { toast("安静产品 12 小时内刚抓过，本轮跳过；可点「立即抓取」强制全抓", 3000); return; }
+  /* v165 任务二①：源健康度决策（本批只产出提示与预算信息，不改源内部顺序——
+     源调度下沉 navservice 属批次 B，需出包）。连续高超时的源本轮提示降级。 */
+  let healthPlan = null;
+  try {
+    const summary = navStatsSummary(getData().settings && getData().settings.fetchStats);
+    healthPlan = fetchPlan(summary, ["bob", "chinawealth", "aixhub", "ledgerme"]);
+  } catch (e) { healthPlan = null; }
   _nativeBusy = true;
   /* 手动抓取前先确认秒讯登录态：过期就提前跳过，别等每只产品都撞一次 401。 */
   if (forceExtra && aixhubLoggedIn()) await aixhubCheck(true);
@@ -473,11 +497,32 @@ export async function nativeFetchAll(forceExtra) {
       ok: list.length - fail, fail: fail, items: fails.slice(0, 8),
       sig: fails.map(s => s.slice(0, 40)).join("|"), products: srcMap
     };
+    /* v165 任务二②：记录本轮参与抓取的产品时刻，供下次自动轮询对安静产品降频 */
+    try {
+      const nowMs = Date.now();
+      for (const p of list) lastFetchAt[p && p.id] = nowMs;
+      localStorage.setItem(FETCH_AT_LS, JSON.stringify(lastFetchAt));
+    } catch (e) { }
     if (added) saveLocal();
     else { try { localStorage.setItem(LS_DATA, JSON.stringify(getData())); } catch (e) { } }
     if (added) autoPush();
-    toast(added ? `本机抓取完成：新增 ${added} 条净值` + (fail ? `，${fail} 只失败` : "")
-                : `本机抓取完成：暂无新净值` + (fail ? `（${fail} 只失败）` : ""), 4200);
+    /* v165 任务二①⑤：健康度降级提示 + 失败降噪。
+       失败签名与上次相同就不再重复 toast 失败（每 3 分钟一轮的噪音来源）；
+       失败集合一变（签名不同）立即提示。降级源名只在签名变化时附带一次。 */
+    const failSig = fails.map(s => s.slice(0, 40)).join("|");
+    let prevSig = "";
+    try { prevSig = localStorage.getItem("licai.fetchLastSig") || ""; } catch (e) { }
+    const newFail = failSig !== prevSig;
+    try { localStorage.setItem("licai.fetchLastSig", failSig); } catch (e) { }
+    let msg = added ? `本机抓取完成：新增 ${added} 条净值` : `本机抓取完成：暂无新净值`;
+    if (fail) {
+      msg += newFail ? `（${fail} 只失败）` : `（${fail} 只失败，与上轮相同）`;
+    }
+    if (deferred.length) msg += ` · ${deferred.length} 只安静产品已降频跳过`;
+    if (healthPlan && healthPlan.circuits.length && newFail) {
+      msg += ` · 病态源本轮降级：${healthPlan.circuits.join("/")}`;
+    }
+    toast(msg, 5200);
     if (aixErr && withAixhub) {
       const dead = /401|登录已失效|token|unauthor/i.test(aixErr);
       const perm = /403|会员|权限/.test(aixErr);

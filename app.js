@@ -122,7 +122,7 @@ import { shelfFullRows, shelfTakeTopPerGroup, shelfFilter, shelfSort,
 /* v163：去掉紧凑表格视图，货架排行固定卡片流；TABLE_SORT_KEY 仍用于排序下拉的
    saleStatus/quota → 合成行字段映射，保留。 */
 import { shelfCardsHtml, shelfWatchHtml, TABLE_SORT_KEY } from "./js/ui/shelf-rank-view.js";
-import { matchProductByCode, shelfFields } from "./js/domain/product-match.js";
+import { matchProductByCode, matchProductTiered, shelfFields } from "./js/domain/product-match.js";
 
 /* ---------- 常量 ---------- */
 const LS_DATA = "licai_ledger_v1";
@@ -141,7 +141,7 @@ const LS_FOLD = "licai.fold.v1";
 /* 前端版本号：与 sw.js 的 CACHE 后缀必须一致（scripts/check-version.sh 会校验）。
    升版时两处一起改：这里 + sw.js 的 CACHE。
    页面上会显示出来 —— 之前「推了代码但页面没变」排查起来全靠猜，有了它一眼可判。 */
-const APP_VER = "v164";
+const APP_VER = "v166";
 const NAV_API = "https://xinxipilu.chinawealth.com.cn/lcxp-platService";
 const DETAIL_PAGE = "https://xinxipilu.chinawealth.com.cn/queryMenu/prodType/prodTypeDetail?prodRegCode=";
 
@@ -1511,6 +1511,9 @@ function prodForm(pid) {
     <div class="field"><label>② 产品代码 <span class="muted">（云端抓净值依据，必填才能自动抓）</span></label>
       <input id="pProd" placeholder="如 YJ01251204A" value="${esc(p && p.prodCode || "")}" oninput="onProdCodeInput()">
       <div id="pProdTip" class="tip"></div>
+      <div id="matchTip"></div>
+      <div id="matchCandidates"></div>
+      <div id="shelfInfoBar"></div>
     </div>
     <div class="field"><label>中行手机银行代码 <span class="muted">（bocPid，可留空；中行 App 产品才有）</span></label>
       <input id="pBocPid" placeholder="如 WFZDJQRKA" value="${esc(p && p.bocPid || "")}">
@@ -1551,10 +1554,10 @@ function prodForm(pid) {
       </div>
     </details>
     <div class="field"><label>③ 产品名称 *（建议带机构简称）</label>
-      <input id="pName" placeholder="如 北银理财京华远见春系列诚享7天持有期29号理财产品" value="${esc(p && p.name || "")}" oninput="onProdCodeInput()">
+      <input id="pName" placeholder="如 北银理财京华远见春系列诚享7天持有期29号理财产品" value="${esc(p && p.name || "")}" oninput="tryMatchFill()">
     </div>
     <div class="field"><label>④ 发行机构</label>
-      <input id="pInst" placeholder="如 北银理财有限责任公司" value="${esc(p && p.inst || "")}" oninput="onProdCodeInput()">
+      <input id="pInst" placeholder="如 北银理财有限责任公司" value="${esc(p && p.inst || "")}" oninput="tryMatchFill()">
       <div class="tip">发行方（如「广银理财」「北银理财」）或完整产品名含「理财」即可自动识别；代销银行（微众/招行等）不影响，识别依据是发行方与产品名</div>
     </div>
     ${meta}
@@ -1619,44 +1622,108 @@ function addFromShelf(code) {
  * 货架未命中时如实提示「将走本机档案/云端抓取补齐」——即需求③的「没有的再抓取」；
  * 净值只能靠云端抓取（货架仅静态字段），故抓取链照常保留，不因命中货架而跳过。
  */
+/** 只读「货架信息条」：把命中的微众货架静态字段展示给用户核对，纯展示、不产生输入框。 */
+function shelfInfoBarHtml(f) {
+  if (!f) return "";
+  const bits = [];
+  const put = (k, v) => { if (v !== undefined && v !== null && String(v) !== "") bits.push(`${k} ${esc(String(v))}`); };
+  put("期限", f.period || (f.periodDays != null ? f.periodDays + "天" : ""));
+  put("风险", f.risk);
+  put("形态", { plus: "活期+Plus", fixplus: "定期+", steady: "稳健" }[f.cls] || f.cls);
+  put("起购", f.minBuyDesc || (f.minBuy != null ? f.minBuy + "元" : ""));
+  const agents = (f.agents || []).map(a => a.name).join("/");
+  put("代销行", agents);
+  if (!bits.length) return "";
+  return `<div class="note" style="margin:6px 0 0;font-size:11.5px">货架信息（仅供核对，保存时写入产品）：${bits.join(" · ")}</div>`;
+}
+
+/**
+ * v165 任务一②③④：分级匹配 + 只读货架信息条 + 多候选点选。
+ * 身份字段沿用 fill() 只填空、手工优先；命中货架把静态记录暂存 UI.shelfStaged 供落库。
+ * 低置信（T4 模糊 / 多候选）不自动写，出候选列表供点选——点选视为用户手工值。
+ */
 function tryMatchFill() {
-  const tip = $("pProdTip");
+  const tip = $("matchTip"), candBox = $("matchCandidates"), bar = $("shelfInfoBar");
   if (!tip) return;
   const regCode = ($("pCode") && $("pCode").value || "").trim();
   const prodCode = ($("pProd") && $("pProd").value || "").trim();
-  if (!regCode && !prodCode) return;
-  const hit = matchProductByCode({ regCode, prodCode }, DATA.products, WEBANK_SHELF);
+  const name = ($("pName") && $("pName").value || "").trim();
+  const inst = ($("pInst") && $("pInst").value || "").trim();
+  const lf = lastFetchInfo ? lastFetchInfo() : null;
+  const regHints = (lf && lf.regHints) || {};
+  tip.innerHTML = ""; candBox.innerHTML = ""; bar.innerHTML = "";
+  UI.matchCandidates = [];
   const fill = (id, val) => {
     const el = $(id);
     if (el && !String(el.value || "").trim() && val) el.value = String(val);
   };
-  if (!hit.hit) {
-    UI.shelfStaged = null;
-    /* 需求③「没有的再抓取」：货架+本机都没命中，明示接下来的补齐路径 */
-    const how = prodCode ? "本机档案与云端抓取" : "云端抓取";
-    tip.innerHTML += `<div class="tip">微众货架未收录，将按${how}补齐字段（净值始终以抓取为准）</div>`;
+  if (!regCode && !prodCode && !name && !inst) return;
+
+  const r = matchProductTiered({ regCode, prodCode, name, inst }, { products: DATA.products, shelf: WEBANK_SHELF, regHints });
+
+  /* 高置信：自动回填身份字段（只填空） */
+  if (r.hit) {
+    let src = "";
+    if (r.source === "local-reg" || r.source === "local-code" || r.source === "local-alias") {
+      const p = r.product;
+      fill("pName", p.name); fill("pInst", p.inst);
+      fill("pProd", p.prodCode); fill("pCode", p.regCode || p.code);
+      src = r.tier === "exact-reg" ? "本机已有产品（登记编码）"
+        : r.tier === "alias" ? "本机已有产品（名称精确匹配）"
+        : "本机已有产品（产品代码，货架未收录）";
+      UI.shelfStaged = null;
+    } else if (r.source === "shelf") {
+      const f = r.fields || {};
+      fill("pName", f.name); fill("pInst", f.bankName || f.bankShort);
+      UI.shelfStaged = { code: f.code, rec: r.rec };
+      const agents = (f.agents || []).map(a => a.name).join(" · ");
+      src = "微众货架（你的主要购买渠道，静态字段已回填）" + (agents ? ` · 代销行：${esc(agents)}` : "");
+      bar.innerHTML = shelfInfoBarHtml(f);
+    }
+    if (src) tip.innerHTML = `<div class="tip" style="color:var(--ok,#187)">✓ 自动匹配（${esc(r.tier)} · 置信度 ${Math.round(r.score * 100)}%）：${src}</div>`;
     return;
   }
-  let src = "";
-  if (hit.source === "local-reg" || hit.source === "local-code") {
-    const p = hit.product;
-    fill("pName", p.name); fill("pInst", p.inst);
-    fill("pProd", p.prodCode); fill("pCode", p.regCode || p.code);
-    src = hit.source === "local-reg" ? "本机已有产品（登记编码）" : "本机已有产品（产品代码，货架未收录）";
+
+  /* 低置信但有任何命中：出候选，点选后视为手工值 */
+  if (r.matched && r.candidates.length) {
+    UI.matchCandidates = r.candidates.slice(0, 8);
+    const rows = UI.matchCandidates.map((c, i) => {
+      const label = c.label || (c.fields && c.fields.name) || (c.product && c.product.name) || "候选产品";
+      const code = (c.fields && c.fields.code) || (c.product && c.product.prodCode) || "";
+      const where = c.source === "shelf" ? "微众货架" : "本机档案";
+      return `<button class="mini" style="margin:4px 6px 0 0" onclick="pickMatchCandidate(${i})">${esc(String(label))}${code ? "（" + esc(String(code)) + "）" : ""} · ${where} · ${Math.round(c.score * 100)}%</button>`;
+    }).join("");
+    tip.innerHTML = `<div class="tip">找到 ${UI.matchCandidates.length} 个可能匹配，点选后按候选回填（视为手工值，不会被抓取覆盖）：</div>`;
+    candBox.innerHTML = rows;
     UI.shelfStaged = null;
-  } else if (hit.source === "shelf") {
-    const f = hit.fields || {};
-    const filled = [];
-    if (f.name) filled.push("名称");
-    if (f.bankName || f.bankShort) filled.push("机构");
-    fill("pName", f.name); fill("pInst", f.bankName || f.bankShort);
-    UI.shelfStaged = { code: f.code, rec: hit.rec };
-    const agents = (f.agents || []).map(a => a.name).join(" · ");
-    src = "微众货架（你的主要购买渠道，静态字段已回填"
-      + (filled.length ? "：" + filled.join("/") : "") + "）"
-      + (agents ? ` · 代销行：${esc(agents)}` : "");
+    return;
   }
-  if (src) tip.innerHTML += `<div class="tip" style="color:var(--ok,#187)">✓ 自动匹配：${src}${hit.by === "regCode" ? "，已按登记编码优先" : ""}</div>`;
+
+  /* T5 未命中：需求③「没有的再抓取」引导 */
+  UI.shelfStaged = null;
+  const how = prodCode ? "本机档案与云端抓取" : "云端抓取";
+  tip.innerHTML = `<div class="tip">微众货架与本机档案均未命中，将按${how}补齐字段（净值始终以抓取为准）。可填完整产品名或产品代码缩小范围。</div>`;
+}
+
+/** 点选候选：把候选当手工值回填身份字段；命中货架则暂存静态记录供落库。 */
+function pickMatchCandidate(i) {
+  const c = UI.matchCandidates && UI.matchCandidates[i];
+  if (!c) return;
+  const fill = (id, val) => { const el = $(id); if (el && val) el.value = String(val); };
+  if (c.product) {
+    fill("pName", c.product.name); fill("pInst", c.product.inst);
+    fill("pProd", c.product.prodCode); fill("pCode", c.product.regCode || c.product.code);
+    UI.shelfStaged = null;
+  } else if (c.fields) {
+    const f = c.fields;
+    fill("pName", f.name); fill("pInst", f.bankName || f.bankShort);
+    fill("pProd", f.code);
+    UI.shelfStaged = { code: f.code, rec: c.rec };
+    const bar = $("shelfInfoBar"); if (bar) bar.innerHTML = shelfInfoBarHtml(f);
+  }
+  const tip = $("matchTip"); if (tip) tip.innerHTML = `<div class="tip" style="color:var(--ok,#187)">✓ 已按候选回填（视为手工值）</div>`;
+  const candBox = $("matchCandidates"); if (candBox) candBox.innerHTML = "";
+  UI.matchCandidates = [];
 }
 /* 产品代码输入时的实时机构识别提示 */
 function onProdCodeInput() {
@@ -1692,6 +1759,19 @@ function onProdCodeInput() {
 async function queryProduct() {
   const code = ($("pCode").value || "").trim();
   if (!code) return toast("请输入登记编码");
+  /* v165 任务一③：查询按钮降级为兜底。先用分级匹配吃本机（含云端档案）/微众货架，
+     精确码命中即回填并提示「无需联网」，省掉验证码/跨域那一趟；只有未命中才走网络。 */
+  const preReg = code;
+  const preProd = ($("pProd") && $("pProd").value || "").trim();
+  const preName = ($("pName") && $("pName").value || "").trim();
+  const preInst = ($("pInst") && $("pInst").value || "").trim();
+  const pre = matchProductTiered({ regCode: preReg, prodCode: preProd, name: preName, inst: preInst },
+    { products: DATA.products, shelf: WEBANK_SHELF, regHints: {} });
+  if (pre.hit && (pre.tier === "exact-reg" || pre.tier === "exact-shelf" || pre.tier === "exact-local")) {
+    tryMatchFill();  /* 复用回填（身份字段只填空）+ 货架信息条 */
+    $("qResult").innerHTML = `<div class="note g">本机 / 微众货架已命中（${esc(pre.tier)}），字段已回填，<b>无需联网查询</b>。如需信披平台净值，请核对后手工处理。</div>`;
+    return;
+  }
   $("qResult").innerHTML = `<div class="note b">查询中，请稍候…（平台有概率验证码，可能需要重试）</div>`;
   try {
     const r = await fetch(DETAIL_PAGE + encodeURIComponent(code));
@@ -3301,7 +3381,7 @@ function clearAll() {
 Object.assign(window, {
   addNav, applyApkUpdate, autoFillNav, bulkNav, calcShares, calMove, checkApkUpdate, clearAll, syncWebAssets,
   clearBdSearch, clearDetSearch, closeSheet, commitNav, delNav, delProd, delTrade, editProd,
-  addFromShelf, tryMatchFill,
+  addFromShelf, tryMatchFill, pickMatchCandidate,
   exportFullBackup, go, importFullBackup, ocrPick, ocrShot, onBdSearch, onDetSearch, onProdCodeInput, onTradeDateChange, llmCancel, openDisc, openLinkAdd, openMonthly,
   openNav, openProd, openProdDetail, openSync, openTrade, openUnknownSources, pickDay, pickProduct, previewBuyRule, previewLink, qrPick, qrShot,
   queryProduct, refreshNav, renderPick, renderTradeForm2, resetManualFetch, saveFromLink, saveDisc, tradeFullRedeem,
