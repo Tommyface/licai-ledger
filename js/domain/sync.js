@@ -185,5 +185,14 @@ export function mergeForPush(local, remote, opts) {
     if (ta && newer) { payload.settings[k] = JSON.parse(JSON.stringify(a)); stats.settings++; }
   }
 
+  /* v169 · 全量货架年化快照：纯云端派生的只读数据（每日定时抓取器写），
+     本地没有任何入口编辑它。所以不经上面的「比时间」逻辑 —— 它没有 time 字段
+     只有 asOf（日期精度），且本地若残留旧快照，绝不能回写覆盖云端新版。
+     策略：云端有就无条件取云端值；云端没有就保留本地（离线/首启兜底）。 */
+  if (rs.shelfRates && typeof rs.shelfRates === "object") {
+    payload.settings.shelfRates = JSON.parse(JSON.stringify(rs.shelfRates));
+    stats.settings++;
+  }
+
   return { payload, stats };
 }

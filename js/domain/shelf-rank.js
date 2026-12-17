@@ -137,9 +137,13 @@ export function shelfRows({ shelf, products, snapshot, watch, metrics, label }) 
  * @param {string[]} args.watch   cfg.watch
  * @param {(p:any)=>{a7:number|null,a14:number|null,a30:number|null,wan:number|null}} args.metrics
  * @param {(p:any)=>string} args.label
+ * @param {any} [args.shelfRates] v169 云端派生的银行披露年化快照 settings.shelfRates
+ *        （{asOf, rates:{code:{a7,a1m,a3m,a12m,inc,benchmark,nav,navDate}}}）。
+ *        用于让「账本外」的全量货架产品也有可比的披露年化。它是独立字段 shelfA7 等，
+ *        不写进账本口径的 a7 —— 后者仍只由账本净值算，缺则 null（既有契约不变）。
  * @returns {any[]}
  */
-export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label }) {
+export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label, shelfRates }) {
   const byCode = (shelf && shelf.byCode) || {};
   const watchSet = new Set((watch || []).map(c => String(c).trim().toUpperCase()));
   const snap = (snapshot && snapshot.ok) ? snapshot.products : [];
@@ -152,6 +156,12 @@ export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label
     if (c && !ledgerBy.has(c)) ledgerBy.set(c, p);
   }
   const numOrNull = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  /* v169：云端披露年化按代码建索引（与账本口径分开，绝不混写进 a7）。 */
+  const rateBy = new Map();
+  for (const [c, r] of Object.entries((shelfRates && shelfRates.rates) || {})) {
+    if (r && typeof r === "object") rateBy.set(String(c).trim().toUpperCase(), r);
+  }
+  const rateAsOf = (shelfRates && shelfRates.asOf) || "";
   const codes = Object.keys(byCode);
   return codes.map((code, idx) => {
     const rec = byCode[code];
@@ -160,6 +170,7 @@ export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label
     /** @type {{a7?:number|null,a14?:number|null,a30?:number|null,wan?:number|null}} */
     const m = p ? (metrics(p) || {}) : {};
     const hit = snapBy.get(prodCode) || null;
+    const sr = rateBy.get(prodCode) || null;
     return {
       id: p ? String(p.id != null ? p.id : idx) : ("shelf:" + prodCode),
       inLedger: !!p,
@@ -172,8 +183,19 @@ export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label
       period: periodBucket(rec),
       periodText: String(rec.product_period || rec.trd_product_period || rec.plus_period || ""),
       riskText: rec && rec.risk_level ? "风险" + rec.risk_level : "",
-      /* 收益：只有账本内有净值才算，账本外一律 null → 渲染「—」 */
+      /* 账本口径收益：只有账本内有净值才算，账本外一律 null → 渲染「—」（既有契约不变） */
       a7: numOrNull(m.a7), a14: numOrNull(m.a14), a30: numOrNull(m.a30), wan: numOrNull(m.wan),
+      /* v169 披露口径年化：来自云端快照，全量货架每只可比；与账本口径分开存放 */
+      shelfA7: sr ? numOrNull(sr.a7) : null,
+      shelfA1m: sr ? numOrNull(sr.a1m) : null,
+      shelfA3m: sr ? numOrNull(sr.a3m) : null,
+      shelfA12m: sr ? numOrNull(sr.a12m) : null,
+      shelfInc: sr ? numOrNull(sr.inc) : null,
+      shelfBenchmark: sr && sr.benchmark ? String(sr.benchmark) : "",
+      shelfNav: sr ? numOrNull(sr.nav) : null,
+      shelfNavDate: sr && sr.navDate ? String(sr.navDate) : "",
+      rateAsOf,
+      hasShelfRate: !!sr,
       saleStatus: hit ? String(hit.saleStatus || "") : "",
       statusText: hit ? saleText(hit.saleStatus) : "App 内可查",
       availQuota: hit ? (hit.availQuota === null ? null : Number(hit.availQuota)) : null,
@@ -183,6 +205,29 @@ export function shelfFullRows({ shelf, products, snapshot, watch, metrics, label
       _idx: idx,   /* 货架索引原始序：无净值产品的「热门」兜底排序依据 */
     };
   });
+}
+
+/**
+ * v169：选品展示年化 —— 默认「近1月年化」。披露优先、账本兜底。
+ * 为什么默认 a1m 而非 a7：实测微众接口3 的 7 日年化(weekyield)只有 20/484 只披露，
+ * 近1月年化(monthyield)覆盖 478/484、成立以来 484/484。默认 7 日会让 96% 产品无值，
+ * 选品不可用（用户据实确认改为近1月默认）。7日仍可通过 horizon 参数取。
+ * 返回 {value, source, asOf}：source 取 "披露" / "账本" / null（无值），
+ * 供 UI 标注来源（铁律 10：银行披露年化 ≠ 个人持有收益，必须标清）。
+ * @param {any} row shelfFullRows / shelfRows 的一行
+ * @param {"a7"|"a1m"|"a3m"|"a12m"|"inc"} [horizon]
+ */
+export function displayAnnual(row, horizon = "a1m") {
+  const shelfKey = ({ a7: "shelfA7", a1m: "shelfA1m", a3m: "shelfA3m",
+                      a12m: "shelfA12m", inc: "shelfInc" })[horizon] || "shelfA1m";
+  /* 账本兜底映射：账本 a7=7日年化、a30=近1月年化；其余口径账本无对应，留空。 */
+  const ledgerKey = ({ a7: "a7", a1m: "a30" })[horizon] || null;
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const sv = row && num(row[shelfKey]);
+  if (sv !== null) return { value: sv, source: "披露", asOf: row.rateAsOf || "" };
+  const lv = ledgerKey ? (row && num(row[ledgerKey])) : null;
+  if (lv !== null) return { value: lv, source: "账本", asOf: "" };
+  return { value: null, source: null, asOf: "" };
 }
 
 /**

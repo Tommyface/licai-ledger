@@ -283,3 +283,26 @@ test("Q8 接线：本机抓取要带 t，显示处一律走 stampText", () => {
   assert.ok(!/MANUAL\.navTime = \(lf && lf\.time\)/.test(app),
     "又有人直接印 lf.time 了：绕过 stampText 就是绕过时区归一");
 });
+
+test("v169 shelfRates：纯派生字段无条件取云端，本地旧快照不许回写覆盖", () => {
+  const localRates = { asOf: "2026-11-01", rates: { A: { a7: 1 } } };
+  const cloudRates = { asOf: "2026-12-17", rates: { A: { a7: 2.61 }, B: { a7: 3.1 } } };
+  const l = local([prod("p1")], [], { shelfRates: localRates });
+  const r = local([prod("p1")], [], { shelfRates: cloudRates });
+  const { payload, stats } = mergeForPush(l, r, { now });
+  assert.equal(payload.settings.shelfRates.asOf, "2026-12-17", "云端新快照必须覆盖本地旧快照");
+  assert.equal(payload.settings.shelfRates.rates.B.a7, 3.1, "云端多出的产品要带下来");
+  assert.equal(stats.settings, 1);
+  /* 深拷贝：改 payload 不回头污染 local / remote */
+  payload.settings.shelfRates.rates.A.a7 = 99;
+  assert.equal(cloudRates.rates.A.a7, 2.61, "不能共享引用");
+});
+
+test("v169 shelfRates：云端缺失时保留本地（离线/首启兜底）", () => {
+  const localRates = { asOf: "2026-12-16", rates: { A: { a7: 2.5 } } };
+  const l = local([prod("p1")], [], { shelfRates: localRates });
+  const r = local([prod("p1")], [], {});
+  const { payload, stats } = mergeForPush(l, r, { now });
+  assert.equal(payload.settings.shelfRates.asOf, "2026-12-16", "云端没有时本地快照保留");
+  assert.equal(stats.settings, 0);
+});
